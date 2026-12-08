@@ -82,16 +82,11 @@ module.exports = async function batchOwnership(req, res, next) {
       });
     }
 
-    // Allow access if:
-    // (a) The farm has no userId (open/demo farm created without auth), OR
-    // (b) The farm userId matches the current user, OR
-    // (c) This is the shared demo farm (any authenticated user may access demo data)
-    const { DEMO_FARM_ID } = require('../config/inMemoryStore');
-    const isDemoFarm = String(batch.farmId) === DEMO_FARM_ID || String(farm._id) === DEMO_FARM_ID;
+    // Strict ownership check: farm.userId must match req.user.id
     const farmUserId = farm.userId ? farm.userId.toString() : null;
-    const ownerMatch = !farmUserId || farmUserId === currentUserId.toString();
+    const ownerMatch = Boolean(farmUserId) && farmUserId === currentUserId.toString();
 
-    if (!ownerMatch && !isDemoFarm) {
+    if (!ownerMatch) {
       return res.status(403).json({
         success: false,
         message: 'Access denied: You do not own the farm associated with this batch.',

@@ -27,7 +27,7 @@ import {
   ArrowUpRight,
   Info
 } from 'lucide-react';
-import { BatchContext } from '../context/BatchContext';
+import { BatchContext, computeClientProfitForecast } from '../context/BatchContext';
 import { AuthContext } from '../context/AuthContext';
 import StatusBanner from './StatusBanner';
 import AgeEnvironmentCard from './AgeEnvironmentCard';
@@ -99,7 +99,10 @@ export default function BatchDashboard({ activeFarmId, setActiveFarmId }) {
   const stage = dashboardData?.stage || {};
   const tasksDue = dashboardData?.tasksDue || [];
   const alerts = dashboardData?.alerts || [];
-  const latestForecast = currentBatch?.latestForecast || null;
+  const profitProgress = dashboardData?.profitProgress || [];
+  const latestForecast = (currentBatch?.latestForecast?.predictedProfit != null && currentBatch?.latestForecast?.projectedTotalCost != null)
+    ? currentBatch.latestForecast
+    : computeClientProfitForecast(currentBatch);
 
   return (
     <div className="space-y-6 animate-fadeIn pb-12">
@@ -121,7 +124,7 @@ export default function BatchDashboard({ activeFarmId, setActiveFarmId }) {
               >
                 {batches.map((b) => (
                   <option key={b._id} value={b._id}>
-                    {b.batchName} ({b.chickenType} • Day {b.currentAgeDays || 0} • {b.status})
+                    {b.batchName} ({b.chickenType} • Day {b.currentAge ?? b.currentAgeDays ?? 0} • {b.status})
                   </option>
                 ))}
               </select>
@@ -207,48 +210,171 @@ export default function BatchDashboard({ activeFarmId, setActiveFarmId }) {
                         </span>
                       )}
                     </h4>
-                    <p className="text-[10px] text-slate-400">End-of-cycle ML estimate</p>
+                    <p className="text-[10px] text-slate-400">Live cost &amp; mortality projection</p>
                   </div>
                 </div>
                 <Sparkles className="w-4 h-4 text-emerald-400 opacity-60" />
               </div>
 
-              <div className="mt-5 space-y-2">
-                <div className="text-2xl sm:text-3xl font-extrabold text-emerald-400">
-                  {latestForecast?.predictedProfit != null
-                    ? `৳ ${Math.round(latestForecast.predictedProfit).toLocaleString()}`
-                    : `৳ ${Math.round(((currentBatch?.initialChickens || 1000) * (currentBatch?.targetHarvestWeightKg || 1.8) * (currentBatch?.expectedSalePricePerKg || 165)) * 0.22).toLocaleString()}`}
+              <div className="mt-4 space-y-2">
+                <div className={`text-2xl sm:text-3xl font-extrabold ${(latestForecast?.predictedProfit ?? 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                  ৳ {Math.round(latestForecast?.predictedProfit ?? 0).toLocaleString()}
                 </div>
                 <p className="text-[11px] text-slate-400">
                   Projected Range:{' '}
                   <span className="text-slate-200 font-semibold">
                     {latestForecast?.low != null && latestForecast?.high != null
                       ? `৳ ${Math.round(latestForecast.low).toLocaleString()} – ৳ ${Math.round(latestForecast.high).toLocaleString()}`
-                      : '±15% based on standard feed conversion'}
+                      : '±8% based on live costs & survival'}
                   </span>
                 </p>
               </div>
             </div>
 
-            <div className="pt-3 border-t border-slate-800/80 space-y-2 text-[11px]">
+            <div className="pt-3 border-t border-slate-800/80 space-y-1.5 text-[11px]">
               <div className="flex justify-between text-slate-400">
-                <span>Expected Bird Price</span>
-                <span className="text-slate-200 font-medium">৳{currentBatch?.expectedSalePricePerKg || 165}/kg</span>
+                <span>Flock Purchase Cost</span>
+                <span className="text-slate-200 font-medium">৳{Math.round(latestForecast?.flockPurchaseCost ?? currentBatch?.flockPurchaseCost ?? 0).toLocaleString()}</span>
               </div>
               <div className="flex justify-between text-slate-400">
-                <span>Feed Cost Rate</span>
-                <span className="text-slate-200 font-medium">৳{currentBatch?.feedCostPerKg || 65}/kg</span>
+                <span>Feed Costs Spent</span>
+                <span className="text-slate-200 font-medium">৳{Math.round(latestForecast?.feedCostToDate ?? currentBatch?.cumulativeFeedCost ?? 0).toLocaleString()}</span>
               </div>
-              {latestForecast?.computedAt && (
-                <div className="flex justify-between text-[10px] text-slate-500 pt-1">
-                  <span>Updated</span>
-                  <span>{new Date(latestForecast.computedAt).toLocaleDateString()}</span>
-                </div>
-              )}
+              <div className="flex justify-between text-slate-400">
+                <span>Medicine Costs Spent</span>
+                <span className="text-slate-200 font-medium">৳{Math.round(latestForecast?.medicineCostToDate ?? currentBatch?.cumulativeMedicineCost ?? 0).toLocaleString()}</span>
+              </div>
+              <div className="flex justify-between text-slate-400">
+                <span>Mortality Rate</span>
+                <span className={`font-semibold ${(latestForecast?.mortalityRatePct ?? 0) > 5 ? 'text-rose-400' : 'text-emerald-400'}`}>
+                  {latestForecast?.mortalityRatePct ?? 0}% ({currentBatch?.cumulativeMortality || 0}/{currentBatch?.initialChickens || 0})
+                </span>
+              </div>
+              <div className="flex justify-between text-slate-400">
+                <span>Projected Total Cost</span>
+                <span className="text-slate-200 font-medium">৳{Math.round(latestForecast?.projectedTotalCost ?? 0).toLocaleString()}</span>
+              </div>
+              <div className="flex justify-between text-slate-400">
+                <span>Projected Revenue</span>
+                <span className="text-slate-200 font-medium">৳{Math.round(latestForecast?.projectedRevenue ?? 0).toLocaleString()}</span>
+              </div>
+              <div className="flex justify-between text-slate-400 pt-1 border-t border-slate-800/60">
+                <span>Total Spent To Date</span>
+                <span className="text-amber-300 font-semibold">৳{Math.round(latestForecast?.totalSpentToDate ?? 0).toLocaleString()}</span>
+              </div>
             </div>
           </div>
         </ErrorBoundary>
       </div>
+
+      {/* ─── Everyday Profit Prediction Progress ─── */}
+      <ErrorBoundary fallbackTitle="Profit Progress Unavailable">
+        <div className="p-5 sm:p-6 rounded-3xl bg-slate-900 border border-slate-800 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400">
+                <Activity className="w-4 h-4" />
+              </div>
+              <div>
+                <h4 className="font-bold text-sm text-slate-100">
+                  Everyday Profit Prediction Progress
+                </h4>
+                <p className="text-[11px] text-slate-400">
+                  Tracks how daily mortality, feed costs, medicine costs, and flock purchase investment shift your predicted profit each day.
+                </p>
+              </div>
+            </div>
+            <span className="text-[11px] font-mono text-slate-400 bg-slate-950 border border-slate-800 px-3 py-1 rounded-xl self-start sm:self-center">
+              {profitProgress.length} {profitProgress.length === 1 ? 'entry' : 'entries'}
+            </span>
+          </div>
+
+          {profitProgress.length > 0 ? (
+            <div className="space-y-4">
+              {/* Visual Day-by-Day Bar Progress */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-7 gap-2.5">
+                {profitProgress.slice(-14).map((entry, idx, arr) => {
+                  const prevProfit = idx > 0 ? arr[idx - 1].predictedProfit : entry.predictedProfit;
+                  const delta = entry.predictedProfit - prevProfit;
+                  const maxAbs = Math.max(1, ...arr.map(e => Math.abs(e.predictedProfit || 0)));
+                  const barPct = Math.max(12, Math.min(100, Math.round((Math.abs(entry.predictedProfit || 0) / maxAbs) * 100)));
+
+                  return (
+                    <div
+                      key={`${entry.logDay}-${idx}`}
+                      className="p-3 rounded-2xl bg-slate-950/80 border border-slate-800 flex flex-col justify-between space-y-2"
+                    >
+                      <div className="flex items-center justify-between text-[10px]">
+                        <span className="font-bold text-indigo-300">Day {entry.ageOnDay ?? 0}</span>
+                        <span className="text-slate-500 font-mono">{entry.logDay?.slice(5)}</span>
+                      </div>
+
+                      <div className="h-12 flex items-end">
+                        <div
+                          className={`w-full rounded-lg transition-all ${entry.predictedProfit >= 0 ? 'bg-gradient-to-t from-emerald-600/80 to-emerald-400/90' : 'bg-gradient-to-t from-rose-600/80 to-rose-400/90'}`}
+                          style={{ height: `${barPct}%` }}
+                        />
+                      </div>
+
+                      <div>
+                        <div className={`text-xs font-extrabold ${entry.predictedProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                          ৳{Math.round(entry.predictedProfit || 0).toLocaleString()}
+                        </div>
+                        <div className="text-[9px] text-slate-400 mt-0.5">
+                          {entry.isBaseline ? (
+                            <span>Initial baseline</span>
+                          ) : (
+                            <span className={delta >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                              {delta >= 0 ? '+' : ''}৳{Math.round(delta).toLocaleString()} vs prev
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Compact Daily Breakdown Table */}
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-[11px] border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-800 text-slate-400 uppercase text-[10px]">
+                      <th className="py-2 pr-3">Date / Age</th>
+                      <th className="py-2 px-3">Day Feed</th>
+                      <th className="py-2 px-3">Day Medicine</th>
+                      <th className="py-2 px-3">Mortality</th>
+                      <th className="py-2 px-3">Total Spent</th>
+                      <th className="py-2 pl-3 text-right">Predicted Profit</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {[...profitProgress].reverse().slice(0, 10).map((row, idx) => (
+                      <tr key={`${row.logDay}-row-${idx}`} className="border-b border-slate-800/50 text-slate-300">
+                        <td className="py-2 pr-3 font-mono">
+                          <span className="text-slate-200 font-semibold">{row.logDay}</span>{' '}
+                          <span className="text-indigo-400">(Day {row.ageOnDay ?? 0})</span>
+                        </td>
+                        <td className="py-2 px-3">৳{Math.round(row.dayFeedCost || 0).toLocaleString()}</td>
+                        <td className="py-2 px-3">৳{Math.round(row.dayMedicineCost || 0).toLocaleString()}</td>
+                        <td className="py-2 px-3">{row.dayMortality || 0} ({row.mortalityRatePct ?? 0}%)</td>
+                        <td className="py-2 px-3">৳{Math.round(row.totalSpentToDate || 0).toLocaleString()}</td>
+                        <td className={`py-2 pl-3 text-right font-bold ${(row.predictedProfit || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                          ৳{Math.round(row.predictedProfit || 0).toLocaleString()}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : (
+            <p className="text-xs text-slate-400">
+              Submit your daily check-in above to track day-by-day profit prediction progress.
+            </p>
+          )}
+        </div>
+      </ErrorBoundary>
 
       {/* ─── Lifecycle Guidance Advice ─── */}
       <div>

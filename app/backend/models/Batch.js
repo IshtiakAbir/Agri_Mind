@@ -34,6 +34,22 @@ const ForecastSchema = new mongoose.Schema(
     low:             { type: Number, default: null },
     /** Upper bound of the confidence range */
     high:            { type: Number, default: null },
+    /** Projected end-of-cycle revenue in BDT */
+    projectedRevenue: { type: Number, default: null },
+    /** Projected total cost in BDT */
+    projectedTotalCost: { type: Number, default: null },
+    /** Actual total money spent so far (flock purchase + feed + medicine) */
+    totalSpentToDate: { type: Number, default: null },
+    /** Money spent to purchase the flock */
+    flockPurchaseCost: { type: Number, default: null },
+    /** Cumulative feed cost spent to date */
+    feedCostToDate: { type: Number, default: null },
+    /** Cumulative medicine cost spent to date */
+    medicineCostToDate: { type: Number, default: null },
+    /** Current mortality percentage */
+    mortalityRatePct: { type: Number, default: null },
+    /** Current surviving birds */
+    survivingBirds: { type: Number, default: null },
     /** When this forecast was last computed */
     computedAt:      { type: Date,   default: null },
     /** Which version of the ML model produced this result */
@@ -137,6 +153,13 @@ const BatchSchema = new mongoose.Schema(
     },
 
     // ── Economics ─────────────────────────────────────────────────────────────
+    /** Total money spent to buy the flock (BDT) */
+    flockPurchaseCost: {
+      type:    Number,
+      default: 0,
+      min:     [0, 'flockPurchaseCost cannot be negative'],
+    },
+
     /** Purchase cost per chick (BDT) */
     chickCostPerBird: {
       type:    Number,
@@ -149,6 +172,27 @@ const BatchSchema = new mongoose.Schema(
       type:    Number,
       default: 0,
       min:     [0, 'feedPricePerKg cannot be negative'],
+    },
+
+    /** Target harvest weight per bird (kg) */
+    targetHarvestWeightKg: {
+      type:    Number,
+      default: 2.0,
+      min:     [0, 'targetHarvestWeightKg cannot be negative'],
+    },
+
+    /** Shed / house identifier */
+    shedName: {
+      type:    String,
+      default: 'Shed 1',
+      trim:    true,
+    },
+
+    /** Medicine & misc budget (BDT) */
+    miscCostBudget: {
+      type:    Number,
+      default: 0,
+      min:     [0, 'miscCostBudget cannot be negative'],
     },
 
     /** Expected sale price per kg of live bird (BDT) */
@@ -167,6 +211,24 @@ const BatchSchema = new mongoose.Schema(
       type:    Number,
       default: 0,
       min:     [0, 'cumulativeFeedKg cannot be negative'],
+    },
+
+    /**
+     * Cumulative feed cost spent across all logged days (BDT).
+     */
+    cumulativeFeedCost: {
+      type:    Number,
+      default: 0,
+      min:     [0, 'cumulativeFeedCost cannot be negative'],
+    },
+
+    /**
+     * Cumulative medicine cost spent across all logged days (BDT).
+     */
+    cumulativeMedicineCost: {
+      type:    Number,
+      default: 0,
+      min:     [0, 'cumulativeMedicineCost cannot be negative'],
     },
 
     /**

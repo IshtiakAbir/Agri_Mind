@@ -33,7 +33,7 @@ const templateLoader = require('../services/templateLoader');
 const taskGenerator = require('../services/taskGenerator');
 const statusEvaluator = require('../services/statusEvaluator');
 const thresholds = require('../config/thresholds');
-const { calculateProfitInstant } = require('../services/profitEngine');
+const { calculateProfitInstant, calculateBatchProfitForecast } = require('../services/profitEngine');
 const { store, DEMO_FARM_ID } = require('../config/inMemoryStore');
 const { getWeatherForCity } = require('../services/weatherService');
 
@@ -146,9 +146,13 @@ const CreateBatchSchema = z.object({
   batchStartDate: z.string().min(1, 'batchStartDate is required'),
   initialAverageAgeDays: z.number().int().min(0).default(0),
   cycleLengthDays: z.number().int().min(1).optional(),
+  flockPurchaseCost: z.number().min(0).optional(),
   chickCostPerBird: z.number().min(0).default(0),
   feedPricePerKg: z.number().min(0).default(0),
   expectedSalePricePerKg: z.number().min(0).default(0),
+  targetHarvestWeightKg: z.number().min(0).optional(),
+  shedName: z.string().max(100).optional(),
+  miscCostBudget: z.number().min(0).optional(),
   vaccinationsAlreadyGiven: z.array(z.string()).default([]),
   morningCutoffHour: z.number().int().min(0).max(23).default(thresholds.morningCutoffHour),
   eveningCutoffHour: z.number().int().min(0).max(23).default(thresholds.eveningCutoffHour),
@@ -156,9 +160,11 @@ const CreateBatchSchema = z.object({
 
 const UpdateBatchSchema = z.object({
   batchName: z.string().min(1).max(100).optional(),
+  flockPurchaseCost: z.number().min(0).optional(),
   chickCostPerBird: z.number().min(0).optional(),
   feedPricePerKg: z.number().min(0).optional(),
   expectedSalePricePerKg: z.number().min(0).optional(),
+  targetHarvestWeightKg: z.number().min(0).optional(),
   morningCutoffHour: z.number().int().min(0).max(23).optional(),
   eveningCutoffHour: z.number().int().min(0).max(23).optional(),
   status: z.enum(['Active', 'Paused', 'Closed']).optional(),
@@ -176,10 +182,14 @@ const DailyLogSessionSchema = z.object({
   feedCompleted: z.boolean().optional(),
   waterRefilled: z.boolean().optional(),
   feedAmountKg: z.number().min(0, 'feedAmountKg must be >= 0').optional().default(0),
+  feedCost: z.number().min(0, 'feedCost must be >= 0').optional().default(0),
+  medicineCost: z.number().min(0, 'medicineCost must be >= 0').optional().default(0),
+  waterIntakeL: z.number().min(0, 'waterIntakeL must be >= 0').optional().default(0),
   mortalityCount: z.number().int().min(0, 'mortalityCount must be >= 0').optional().default(0),
   avgBodyWeightG: z.number().min(0, 'avgBodyWeightG must be >= 0').optional().nullable(),
   observedSymptoms: z.array(z.string()).optional().default([]),
   symptomNotes: z.string().max(500).optional().default(''),
+  replaceDayTotals: z.boolean().optional().default(false),
 });
 
 // ─── POST /api/batches — Create Batch ─────────────────────────────────────────
@@ -215,10 +225,9 @@ router.post('/', auth, async (req, res) => {
 
     const currentUserId = req.user.id || req.user._id;
     const isEmployee = req.user.role === 'employee';
-    const isDemoFarm = String(data.farmId) === DEMO_FARM_ID || String(farm._id) === DEMO_FARM_ID;
     const farmUserId = farm.userId ? farm.userId.toString() : null;
-    const ownerMatch = !farmUserId || farmUserId === (currentUserId || '').toString();
-    if (!isEmployee && !ownerMatch && !isDemoFarm) {
+    const ownerMatch = Boolean(farmUserId) && farmUserId === (currentUserId || '').toString();
+    if (!isEmployee && !ownerMatch) {
       return res.status(403).json({
         success: false,
         message: 'Access denied: You do not own this farm.',
@@ -236,6 +245,16 @@ router.post('/', auth, async (req, res) => {
       .startOf('day')
       .toJSDate();
 
+    // Resolve flock purchase cost & per-chick cost (inherit from farm if omitted)
+    const resolvedFlockCost = data.flockPurchaseCost != null
+      ? data.flockPurchaseCost
+      : (data.chickCostPerBird > 0
+          ? Math.round(data.chickCostPerBird * data.initialChickens * 100) / 100
+          : (Number(farm.flockPurchaseCost) || 0));
+    const resolvedChickCostPerBird = data.chickCostPerBird > 0
+      ? data.chickCostPerBird
+      : (resolvedFlockCost > 0 ? Math.round((resolvedFlockCost / data.initialChickens) * 100) / 100 : 0);
+
     // Create batch document
     const batch = new Batch({
       farmId: data.farmId,
@@ -246,14 +265,22 @@ router.post('/', auth, async (req, res) => {
       initialAverageAgeDays: data.initialAverageAgeDays,
       cycleLengthDays,
       templateVersion,
-      chickCostPerBird: data.chickCostPerBird,
+      flockPurchaseCost: resolvedFlockCost,
+      chickCostPerBird: resolvedChickCostPerBird,
       feedPricePerKg: data.feedPricePerKg,
       expectedSalePricePerKg: data.expectedSalePricePerKg,
+      targetHarvestWeightKg: data.targetHarvestWeightKg || 2.0,
+      shedName: data.shedName || 'Shed 1',
+      miscCostBudget: data.miscCostBudget || 0,
       vaccinationsAlreadyGiven: data.vaccinationsAlreadyGiven,
       morningCutoffHour: data.morningCutoffHour,
       eveningCutoffHour: data.eveningCutoffHour,
       status: 'Active',
     });
+
+    // Calculate initial age & baseline profit forecast immediately
+    const { ageDays: initialComputedAge } = ageCalc.currentAge(batch);
+    batch.latestForecast = calculateBatchProfitForecast(batch, { currentAgeDays: initialComputedAge });
 
     try {
       await batch.save();
@@ -293,6 +320,7 @@ router.post('/', auth, async (req, res) => {
       batch: {
         ...(batch.toObject ? batch.toObject() : batch),
         currentAge: computedAge,
+        currentAgeDays: computedAge,
         stageInfo,
       },
       tasksGenerated: taskResult.insertedCount,
@@ -313,27 +341,37 @@ router.get('/', auth, async (req, res) => {
   try {
     const currentUserId = req.user.id || req.user._id;
     const isEmployee = req.user.role === 'employee';
+    const dbReady = mongoose.connection && mongoose.connection.readyState === 1;
 
     const filter = {};
+    let ownedFarmIds = [];
 
-    // Filter by specific farmId if provided in query
-    if (req.query.farmId) {
-      filter.farmId = req.query.farmId;
-    } else if (!isEmployee) {
-      let farmIds = [];
+    if (!isEmployee) {
       if (mongoose.Types.ObjectId.isValid(currentUserId)) {
         try {
           const userFarms = await Farm.find({ userId: currentUserId }).select('_id');
-          farmIds = userFarms.map(f => f._id);
+          ownedFarmIds = userFarms.map(f => f._id);
         } catch (_) {}
       }
-      if (farmIds.length === 0) {
+      if (ownedFarmIds.length === 0 && !dbReady) {
         const memoryFarms = store.listFarms(currentUserId);
-        farmIds = memoryFarms.map(f => f._id);
+        ownedFarmIds = memoryFarms.map(f => f._id);
       }
-      if (farmIds.length > 0) {
-        filter.farmId = { $in: farmIds };
+
+      if (req.query.farmId) {
+        const ownsRequested = ownedFarmIds.some(id => String(id) === String(req.query.farmId));
+        if (!ownsRequested) {
+          return res.json({ success: true, count: 0, batches: [] });
+        }
+        filter.farmId = req.query.farmId;
+      } else {
+        if (ownedFarmIds.length === 0) {
+          return res.json({ success: true, count: 0, batches: [] });
+        }
+        filter.farmId = { $in: ownedFarmIds };
       }
+    } else if (req.query.farmId) {
+      filter.farmId = req.query.farmId;
     }
 
     if (req.query.status) {
@@ -341,15 +379,20 @@ router.get('/', auth, async (req, res) => {
     }
 
     let batches = [];
+    let queriedDb = false;
     try {
       batches = await Batch.find(filter)
         .populate('farmId', 'farmName city ownerName')
         .sort({ createdAt: -1 });
+      queriedDb = true;
     } catch (_) {}
 
-    if (!batches || batches.length === 0) {
-      const farmIds = filter.farmId && filter.farmId.$in ? filter.farmId.$in : null;
-      batches = store.listBatches(farmIds);
+    if (!queriedDb && !dbReady) {
+      const targetFarmIds = req.query.farmId ? [req.query.farmId] : ownedFarmIds;
+      batches = store.listBatches(targetFarmIds);
+      if (req.query.status) {
+        batches = batches.filter(b => b.status === req.query.status);
+      }
     }
 
     // Compute dynamic currentAge and stage for each batch
@@ -399,6 +442,7 @@ router.get('/:id', auth, batchOwnership, async (req, res) => {
       batch: {
         ...batch.toObject(),
         currentAge,
+        currentAgeDays: currentAge,
         isPastCycleEnd,
         stageInfo,
       },
@@ -444,6 +488,7 @@ router.patch('/:id', auth, batchOwnership, async (req, res) => {
       batch: {
         ...batch.toObject(),
         currentAge,
+        currentAgeDays: currentAge,
       },
     });
   } catch (err) {
@@ -522,10 +567,14 @@ router.post('/:id/log', auth, batchOwnership, async (req, res) => {
       feedCompleted,
       waterRefilled,
       feedAmountKg = 0,
+      feedCost = 0,
+      medicineCost = 0,
+      waterIntakeL = 0,
       mortalityCount = 0,
       avgBodyWeightG,
       observedSymptoms = [],
       symptomNotes = '',
+      replaceDayTotals = false,
     } = parseResult.data;
 
     const batch = req.batch;
@@ -545,9 +594,19 @@ router.post('/:id/log', auth, batchOwnership, async (req, res) => {
       log = store.getDailyLog(batch._id, logDay);
     }
 
-    // Determine available live birds before this session's mortality
+    const prevDayMortality = log ? (log.mortalityCount || 0) : 0;
+    const prevDayFeedKg = log ? (log.feedAmountKg || 0) : 0;
+    const prevDayFeedCost = log ? (log.feedCost || 0) : 0;
+    const prevDayMedicineCost = log ? (log.medicineCost || 0) : 0;
+
+    // Determine available live birds before this update's mortality
     let availableLiveBirds;
-    if (log && typeof log.liveBirdsEndOfDay === 'number') {
+    if (replaceDayTotals && log) {
+      const priorEnd = typeof log.liveBirdsEndOfDay === 'number'
+        ? log.liveBirdsEndOfDay
+        : Math.max(0, (batch.initialChickens || 1000) - (batch.cumulativeMortality || 0));
+      availableLiveBirds = priorEnd + prevDayMortality;
+    } else if (log && typeof log.liveBirdsEndOfDay === 'number') {
       availableLiveBirds = log.liveBirdsEndOfDay;
     } else {
       availableLiveBirds = Math.max(0, (batch.initialChickens || 1000) - (batch.cumulativeMortality || 0));
@@ -565,14 +624,23 @@ router.post('/:id/log', auth, batchOwnership, async (req, res) => {
     const { ageDays: currentAge } = ageCalc.currentAge(batch);
     const now = new Date();
 
+    // Compute exact age on the logged calendar day
+    let ageOnLogDay = currentAge;
+    try {
+      ageOnLogDay = ageCalc.currentAge(batch, farmZone, DateTime.fromISO(logDay, { zone: farmZone })).ageDays;
+    } catch (_) {}
+
     if (!log) {
       // First session for this day creates the single DailyLog document
       log = new DailyLog({
         batchId: batch._id,
         logDay,
         logDate: now,
-        ageOnDay: currentAge,
+        ageOnDay: ageOnLogDay,
         feedAmountKg: 0,
+        feedCost: 0,
+        medicineCost: 0,
+        waterIntakeL: 0,
         mortalityCount: 0,
         liveBirdsEndOfDay: availableLiveBirds,
       });
@@ -605,10 +673,34 @@ router.post('/:id/log', auth, batchOwnership, async (req, res) => {
       };
     }
 
-    // Add session feed and mortality to today's cumulative day totals
-    log.feedAmountKg = (log.feedAmountKg || 0) + feedAmountKg;
-    log.mortalityCount = (log.mortalityCount || 0) + mortalityCount;
-    log.liveBirdsEndOfDay = Math.max(0, availableLiveBirds - mortalityCount);
+    let deltaFeedKg = feedAmountKg;
+    let deltaFeedCost = feedCost;
+    let deltaMedicineCost = medicineCost;
+    let deltaMortality = mortalityCount;
+
+    if (replaceDayTotals) {
+      deltaFeedKg = feedAmountKg - prevDayFeedKg;
+      deltaFeedCost = feedCost - prevDayFeedCost;
+      deltaMedicineCost = medicineCost - prevDayMedicineCost;
+      deltaMortality = mortalityCount - prevDayMortality;
+
+      log.feedAmountKg = feedAmountKg;
+      log.feedCost = feedCost;
+      log.medicineCost = medicineCost;
+      log.waterIntakeL = waterIntakeL;
+      log.mortalityCount = mortalityCount;
+      log.liveBirdsEndOfDay = Math.max(0, availableLiveBirds - mortalityCount);
+    } else {
+      // Add session totals to today's cumulative day totals
+      log.feedAmountKg = prevDayFeedKg + feedAmountKg;
+      log.feedCost = prevDayFeedCost + feedCost;
+      log.medicineCost = prevDayMedicineCost + medicineCost;
+      if (waterIntakeL > 0) {
+        log.waterIntakeL = (log.waterIntakeL || 0) + waterIntakeL;
+      }
+      log.mortalityCount = prevDayMortality + mortalityCount;
+      log.liveBirdsEndOfDay = Math.max(0, availableLiveBirds - mortalityCount);
+    }
 
     if (avgBodyWeightG !== undefined && avgBodyWeightG !== null) {
       log.avgBodyWeightG = avgBodyWeightG;
@@ -620,9 +712,33 @@ router.post('/:id/log', auth, batchOwnership, async (req, res) => {
       log.observedSymptoms = Array.from(currentSymptoms);
     }
 
-    if (symptomNotes) {
-      log.symptomNotes = (log.symptomNotes ? log.symptomNotes + ' | ' : '') + symptomNotes;
+    if (symptomNotes !== undefined && symptomNotes !== '') {
+      log.symptomNotes = replaceDayTotals
+        ? symptomNotes
+        : ((log.symptomNotes ? log.symptomNotes + ' | ' : '') + symptomNotes);
     }
+
+    // Atomically update batch running totals
+    batch.cumulativeFeedKg = Math.max(0, (batch.cumulativeFeedKg || 0) + deltaFeedKg);
+    batch.cumulativeFeedCost = Math.max(0, (batch.cumulativeFeedCost || 0) + deltaFeedCost);
+    batch.cumulativeMedicineCost = Math.max(0, (batch.cumulativeMedicineCost || 0) + deltaMedicineCost);
+    batch.cumulativeMortality = Math.max(0, (batch.cumulativeMortality || 0) + deltaMortality);
+
+    // Synchronously compute updated profit prediction from mortality, feed costs, medicine costs & flock purchase cost
+    const liveForecast = calculateBatchProfitForecast(batch, { currentAgeDays: currentAge });
+    batch.latestForecast = liveForecast;
+    log.profitSnapshot = {
+      logDay: log.logDay,
+      ageOnDay: log.ageOnDay ?? ageOnLogDay,
+      dayFeedKg: log.feedAmountKg,
+      dayFeedCost: log.feedCost,
+      dayMedicineCost: log.medicineCost,
+      dayMortality: log.mortalityCount,
+      cumulativeFeedCost: batch.cumulativeFeedCost,
+      cumulativeMedicineCost: batch.cumulativeMedicineCost,
+      cumulativeMortality: batch.cumulativeMortality,
+      ...liveForecast,
+    };
 
     try {
       await log.save();
@@ -630,18 +746,16 @@ router.post('/:id/log', auth, batchOwnership, async (req, res) => {
       store.saveDailyLog(batch._id, logDay, log);
     }
 
-    // Atomically increment batch running totals
-    if (feedAmountKg > 0 || mortalityCount > 0) {
-      batch.cumulativeFeedKg = (batch.cumulativeFeedKg || 0) + feedAmountKg;
-      batch.cumulativeMortality = (batch.cumulativeMortality || 0) + mortalityCount;
-      try {
-        await batch.save();
-      } catch (_) {
-        store.updateBatch(batch._id, {
-          cumulativeFeedKg: batch.cumulativeFeedKg,
-          cumulativeMortality: batch.cumulativeMortality,
-        });
-      }
+    try {
+      await batch.save();
+    } catch (_) {
+      store.updateBatch(batch._id, {
+        cumulativeFeedKg: batch.cumulativeFeedKg,
+        cumulativeFeedCost: batch.cumulativeFeedCost,
+        cumulativeMedicineCost: batch.cumulativeMedicineCost,
+        cumulativeMortality: batch.cumulativeMortality,
+        latestForecast: batch.latestForecast,
+      });
     }
 
     // Run real-time status evaluation post-submission
@@ -664,19 +778,21 @@ router.post('/:id/log', auth, batchOwnership, async (req, res) => {
       });
     }
 
-    // Trigger asynchronous debounced ML profit recalculation (never blocks response)
-    recalculateProfitAsync(batch._id);
-
     res.status(200).json({
       success: true,
       message: `${session.charAt(0).toUpperCase() + session.slice(1)} check-in recorded successfully.`,
       log,
       batch: {
         _id: batch._id,
+        flockPurchaseCost: batch.flockPurchaseCost,
         cumulativeFeedKg: batch.cumulativeFeedKg,
+        cumulativeFeedCost: batch.cumulativeFeedCost,
+        cumulativeMedicineCost: batch.cumulativeMedicineCost,
         cumulativeMortality: batch.cumulativeMortality,
         liveBirdsEstimate: batch.liveBirdsEstimate,
+        latestForecast: liveForecast,
       },
+      forecast: liveForecast,
       evaluation,
     });
   } catch (err) {
@@ -854,7 +970,7 @@ router.get('/:id/dashboard', auth, batchOwnership, async (req, res) => {
       [todayLog, yesterdayLog, trailingLogs, upcomingTasks, weatherAlerts] = await Promise.all([
         DailyLog.findOne({ batchId: batch._id, logDay: todayStr }),
         DailyLog.findOne({ batchId: batch._id, logDay: yesterdayStr }),
-        DailyLog.getRecentDays(batch._id, 7),
+        DailyLog.getRecentDays(batch._id, 60),
         Task.find({ batchId: batch._id }).sort({ dueDate: 1 }).limit(50),
         Alert.find({
           $or: [{ batchId: batch._id }, { farmId: batch.farmId }],
@@ -865,7 +981,7 @@ router.get('/:id/dashboard', auth, batchOwnership, async (req, res) => {
     } catch (_) {
       todayLog = store.getDailyLog(batch._id, todayStr);
       yesterdayLog = store.getDailyLog(batch._id, yesterdayStr);
-      trailingLogs = store.getRecentLogs(batch._id, 7);
+      trailingLogs = store.getRecentLogs(batch._id, 60);
       upcomingTasks = store.getTasks(batch._id);
       weatherAlerts = store.getAlerts(batch.farmId, batch._id);
       activeTasks = store.getTasks(batch._id, { isCritical: true }).filter(t => ['Pending', 'Overdue'].includes(t.status));
@@ -882,6 +998,72 @@ router.get('/:id/dashboard', auth, batchOwnership, async (req, res) => {
 
     const bObj = batch.toObject ? batch.toObject() : { ...batch };
     const liveEstimate = batch.liveBirdsEstimate ?? ((bObj.initialChickens || 1000) - (bObj.cumulativeMortality || 0));
+
+    // Compute fresh live forecast & day-by-day profit progress
+    const sortedLogs = [...(trailingLogs || [])].sort((a, b) => (a.logDay > b.logDay ? 1 : -1));
+    const currentForecast = calculateBatchProfitForecast(bObj, {
+      currentAgeDays: currentAge,
+    });
+
+    const startYmd = DateTime.fromJSDate(new Date(bObj.batchStartDate), { zone: farmZone }).toFormat('yyyy-MM-dd');
+    const baselineDay0 = calculateBatchProfitForecast(bObj, {
+      currentAgeDays: bObj.initialAverageAgeDays || 0,
+      cumulativeMortality: 0,
+      cumulativeFeedKg: 0,
+      cumulativeFeedCost: 0,
+      cumulativeMedicineCost: 0,
+      loggedDaysCount: 1,
+    });
+
+    const profitProgress = [
+      {
+        logDay: startYmd,
+        ageOnDay: bObj.initialAverageAgeDays || 0,
+        isBaseline: true,
+        dayFeedKg: 0,
+        dayFeedCost: 0,
+        dayMedicineCost: 0,
+        dayMortality: 0,
+        cumulativeFeedCost: 0,
+        cumulativeMedicineCost: 0,
+        cumulativeMortality: 0,
+        ...baselineDay0,
+      },
+    ];
+
+    let runningFeedKg = 0;
+    let runningFeedCost = 0;
+    let runningMedicineCost = 0;
+    let runningMortality = 0;
+
+    sortedLogs.forEach((l, idx) => {
+      runningFeedKg += Number(l.feedAmountKg || 0);
+      runningFeedCost += Number(l.feedCost || 0);
+      runningMedicineCost += Number(l.medicineCost || 0);
+      runningMortality += Number(l.mortalityCount || 0);
+
+      const snap = calculateBatchProfitForecast(bObj, {
+        currentAgeDays: l.ageOnDay ?? currentAge,
+        cumulativeMortality: runningMortality,
+        cumulativeFeedKg: runningFeedKg,
+        cumulativeFeedCost: runningFeedCost,
+        cumulativeMedicineCost: runningMedicineCost,
+      });
+
+      profitProgress.push({
+        logDay: l.logDay,
+        ageOnDay: l.ageOnDay ?? currentAge,
+        isBaseline: false,
+        dayFeedKg: Number(l.feedAmountKg || 0),
+        dayFeedCost: Number(l.feedCost || 0),
+        dayMedicineCost: Number(l.medicineCost || 0),
+        dayMortality: Number(l.mortalityCount || 0),
+        cumulativeFeedCost: snap.feedCostToDate ?? runningFeedCost,
+        cumulativeMedicineCost: snap.medicineCostToDate ?? runningMedicineCost,
+        cumulativeMortality: runningMortality,
+        ...snap,
+      });
+    });
 
     let farmCity = 'Dhaka';
     try {
@@ -909,8 +1091,10 @@ router.get('/:id/dashboard', auth, batchOwnership, async (req, res) => {
         batch: {
           ...bObj,
           currentAge,
+          currentAgeDays: currentAge,
           isPastCycleEnd,
           liveBirdsEstimate: liveEstimate,
+          latestForecast: currentForecast,
         },
         stageInfo,
         status: evaluation.status,
@@ -925,6 +1109,7 @@ router.get('/:id/dashboard', auth, batchOwnership, async (req, res) => {
         todayLog,
         recentLogs: trailingLogs,
         upcomingTasks,
+        profitProgress,
       },
     });
   } catch (err) {

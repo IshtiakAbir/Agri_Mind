@@ -65,6 +65,8 @@ export const AuthProvider = ({ children }) => {
       });
       const data = await res.json();
       if (data.success && data.token) {
+        localStorage.removeItem('farmId');
+        localStorage.removeItem('agri_active_batch_id');
         localStorage.setItem('token', data.token);
         setToken(data.token);
         setUser(data.user);
@@ -88,6 +90,8 @@ export const AuthProvider = ({ children }) => {
       });
       const data = await res.json();
       if (data.success && data.token) {
+        localStorage.removeItem('farmId');
+        localStorage.removeItem('agri_active_batch_id');
         localStorage.setItem('token', data.token);
         setToken(data.token);
         setUser(data.user);
@@ -178,6 +182,8 @@ export const AuthProvider = ({ children }) => {
       });
       const data = await res.json();
       if (data.success && data.token) {
+        localStorage.removeItem('farmId');
+        localStorage.removeItem('agri_active_batch_id');
         localStorage.setItem('token', data.token);
         setToken(data.token);
         setUser(data.user);
@@ -191,6 +197,8 @@ export const AuthProvider = ({ children }) => {
 
   const logout = () => {
     localStorage.removeItem('token');
+    localStorage.removeItem('farmId');
+    localStorage.removeItem('agri_active_batch_id');
     setToken(null);
     setUser(null);
   };

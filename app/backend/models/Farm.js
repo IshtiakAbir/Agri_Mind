@@ -53,6 +53,11 @@ const FarmSchema = new mongoose.Schema(
       type: Number,
       default: 1700
     },
+    flockPurchaseCost: {
+      type: Number,
+      default: 0,
+      min: 0
+    },
     averageChickens: {
       type: Number,
       default: 1650

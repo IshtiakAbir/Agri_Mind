@@ -89,7 +89,7 @@ const COMMON_HATCHERY_VACCINES = [
 
 export default function BatchWizard({ isOpen, onClose, defaultFarmId = null, onBatchCreated = null }) {
   const { createBatch } = useContext(BatchContext);
-  const { language } = useContext(AuthContext);
+  const { language, token } = useContext(AuthContext);
 
   const [step, setStep] = useState(1);
   const [farms, setFarms] = useState([]);
@@ -106,6 +106,7 @@ export default function BatchWizard({ isOpen, onClose, defaultFarmId = null, onB
     initialAverageAgeDays: 0,
     shedName: 'Shed 1',
     targetHarvestWeightKg: 1.85,
+    flockPurchaseCost: 20000,
     chickCostPerBird: 40,
     expectedSalePricePerKg: 165,
     feedCostPerKg: 68,
@@ -113,23 +114,51 @@ export default function BatchWizard({ isOpen, onClose, defaultFarmId = null, onB
     vaccinationsAlreadyGiven: ['mareks', 'nd_b1'],
   });
 
-  // Load user farms if not provided
+  // Load user farms and prefill breed/population/flock cost from selected farm
   useEffect(() => {
     if (isOpen) {
-      fetch('/api/farms')
+      const authToken = token || localStorage.getItem('token');
+      if (!authToken) {
+        setFarms([]);
+        return;
+      }
+      fetch('/api/farms', {
+        headers: { 'Authorization': `Bearer ${authToken}` }
+      })
         .then(r => r.json())
         .then(data => {
           if (data.success && Array.isArray(data.farms) && data.farms.length > 0) {
             setFarms(data.farms);
-            if (!formData.farmId) {
-              const active = defaultFarmId || data.farms[0]._id;
-              setFormData(prev => ({ ...prev, farmId: active }));
-            }
+            setFormData(prev => {
+              const matched = data.farms.find(f => f._id === prev.farmId)
+                || (defaultFarmId && data.farms.find(f => f._id === defaultFarmId))
+                || data.farms[0];
+              const count = Number(matched.initialChickens) || prev.initialChickens;
+              const farmFlockCost = Number(matched.flockPurchaseCost) || 0;
+              const perChick = farmFlockCost > 0 && count > 0
+                ? Math.round((farmFlockCost / count) * 100) / 100
+                : prev.chickCostPerBird;
+              const profile = BREED_PROFILES.find(b => b.type === (matched.chickenType || prev.chickenType)) || BREED_PROFILES[0];
+              return {
+                ...prev,
+                farmId: matched._id,
+                chickenType: matched.chickenType || prev.chickenType,
+                initialChickens: count,
+                flockPurchaseCost: farmFlockCost > 0 ? farmFlockCost : Math.round(perChick * count),
+                chickCostPerBird: perChick,
+                targetHarvestWeightKg: profile.defaultHarvestKg,
+                expectedSalePricePerKg: profile.defaultSalePrice,
+                feedCostPerKg: profile.defaultFeedCost,
+              };
+            });
+          } else {
+            setFarms([]);
+            setFormData(prev => ({ ...prev, farmId: '' }));
           }
         })
-        .catch(() => {});
+        .catch(() => setFarms([]));
     }
-  }, [isOpen, defaultFarmId]);
+  }, [isOpen, defaultFarmId, token]);
 
   // Sync default breed parameters when chickenType changes
   const handleBreedSelect = (breedType) => {
@@ -189,9 +218,10 @@ export default function BatchWizard({ isOpen, onClose, defaultFarmId = null, onB
         initialAverageAgeDays: Number(formData.initialAverageAgeDays) || 0,
         shedName: formData.shedName.trim() || 'Shed 1',
         targetHarvestWeightKg: Number(formData.targetHarvestWeightKg) || 1.8,
+        flockPurchaseCost: Number(formData.flockPurchaseCost) || 0,
         chickCostPerBird: Number(formData.chickCostPerBird) || 0,
         expectedSalePricePerKg: Number(formData.expectedSalePricePerKg) || 0,
-        feedCostPerKg: Number(formData.feedCostPerKg) || 0,
+        feedPricePerKg: Number(formData.feedCostPerKg) || 0,
         miscCostBudget: Number(formData.miscCostBudget) || 0,
         vaccinationsAlreadyGiven: formData.vaccinationsAlreadyGiven,
       };
@@ -279,7 +309,7 @@ export default function BatchWizard({ isOpen, onClose, defaultFarmId = null, onB
                   <option value="" disabled>Select a farm...</option>
                   {farms.map((f) => (
                     <option key={f._id} value={f._id}>
-                      {f.name} ({f.city || 'Dhaka'})
+                      {f.farmName || f.name} ({f.city || 'Dhaka'})
                     </option>
                   ))}
                 </select>
@@ -344,7 +374,15 @@ export default function BatchWizard({ isOpen, onClose, defaultFarmId = null, onB
                     type="number"
                     min="1"
                     value={formData.initialChickens}
-                    onChange={(e) => setFormData({ ...formData, initialChickens: e.target.value })}
+                    onChange={(e) => {
+                      const birds = Math.max(1, Number(e.target.value) || 0);
+                      const perBird = Number(formData.chickCostPerBird) || 0;
+                      setFormData({
+                        ...formData,
+                        initialChickens: e.target.value,
+                        ...(perBird > 0 ? { flockPurchaseCost: Math.round(perBird * birds) } : {})
+                      });
+                    }}
                     className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-200 text-xs focus:outline-none focus:border-emerald-500 transition-colors"
                   />
                 </div>
@@ -400,7 +438,28 @@ export default function BatchWizard({ isOpen, onClose, defaultFarmId = null, onB
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                    Total Flock Purchase Cost (BDT ৳)
+                  </label>
+                  <input
+                    type="number"
+                    step="50"
+                    min="0"
+                    value={formData.flockPurchaseCost}
+                    onChange={(e) => {
+                      const total = Number(e.target.value) || 0;
+                      const birds = Math.max(1, Number(formData.initialChickens) || 1);
+                      setFormData({
+                        ...formData,
+                        flockPurchaseCost: e.target.value,
+                        chickCostPerBird: Math.round((total / birds) * 100) / 100
+                      });
+                    }}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-200 text-xs focus:outline-none focus:border-emerald-500 transition-colors"
+                  />
+                </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1.5">
                     Chick Cost per Bird (BDT ৳)
@@ -408,8 +467,17 @@ export default function BatchWizard({ isOpen, onClose, defaultFarmId = null, onB
                   <input
                     type="number"
                     step="0.5"
+                    min="0"
                     value={formData.chickCostPerBird}
-                    onChange={(e) => setFormData({ ...formData, chickCostPerBird: e.target.value })}
+                    onChange={(e) => {
+                      const perBird = Number(e.target.value) || 0;
+                      const birds = Math.max(1, Number(formData.initialChickens) || 1);
+                      setFormData({
+                        ...formData,
+                        chickCostPerBird: e.target.value,
+                        flockPurchaseCost: Math.round(perBird * birds)
+                      });
+                    }}
                     className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-200 text-xs focus:outline-none focus:border-emerald-500 transition-colors"
                   />
                 </div>
@@ -420,6 +488,7 @@ export default function BatchWizard({ isOpen, onClose, defaultFarmId = null, onB
                   <input
                     type="number"
                     step="0.5"
+                    min="0"
                     value={formData.feedCostPerKg}
                     onChange={(e) => setFormData({ ...formData, feedCostPerKg: e.target.value })}
                     className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-200 text-xs focus:outline-none focus:border-emerald-500 transition-colors"

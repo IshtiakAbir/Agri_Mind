@@ -337,22 +337,25 @@ export default function Marketplace({ activeFarm, activeFarmId, setActiveTab, on
         city: prev.city || activeFarm.city || 'Dhaka'
       }));
     } else if (activeFarmId) {
-      fetch('/api/farms')
-        .then(r => r.json())
-        .then(d => {
-          if (d.success && d.farms) {
-            const found = d.farms.find(f => f._id === activeFarmId);
-            if (found) {
-              setSellForm(prev => ({
-                ...prev,
-                sellerName: prev.sellerName || found.ownerName || '',
-                sellerPhone: prev.sellerPhone || found.phoneNumber || '',
-                city: prev.city || found.city || 'Dhaka'
-              }));
+      const authToken = localStorage.getItem('token');
+      if (authToken) {
+        fetch('/api/farms', { headers: { 'Authorization': `Bearer ${authToken}` } })
+          .then(r => r.json())
+          .then(d => {
+            if (d.success && d.farms) {
+              const found = d.farms.find(f => f._id === activeFarmId);
+              if (found) {
+                setSellForm(prev => ({
+                  ...prev,
+                  sellerName: prev.sellerName || found.ownerName || '',
+                  sellerPhone: prev.sellerPhone || found.phoneNumber || '',
+                  city: prev.city || found.city || 'Dhaka'
+                }));
+              }
             }
-          }
-        })
-        .catch(() => {});
+          })
+          .catch(() => {});
+      }
     }
   }, [activeFarm, activeFarmId]);
 
