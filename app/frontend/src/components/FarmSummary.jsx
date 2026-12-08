@@ -16,6 +16,7 @@ import {
   BarChart3, Heart, Zap, FileText, ArrowRight, ChevronRight
 } from 'lucide-react';
 import { AuthContext } from '../context/AuthContext';
+import { computeClientAgeDays } from '../context/BatchContext';
 import WeatherWidget from './WeatherWidget';
 
 export default function FarmSummary({ farm, batches, onNavigateToBatch, onNavigateToDiagnosis }) {
@@ -24,7 +25,7 @@ export default function FarmSummary({ farm, batches, onNavigateToBatch, onNaviga
   const [loadingDiagnosis, setLoadingDiagnosis] = useState(true);
 
   const activeBatches = batches.filter(b => b.status === 'Active');
-  const totalLiveBirds = activeBatches.reduce((sum, b) => sum + (b.liveBirdsEstimate || b.initialChickens || 0), 0);
+  const totalLiveBirds = activeBatches.reduce((sum, b) => sum + (b.liveBirdsEstimate ?? Math.max(0, (b.initialChickens || 0) - (b.cumulativeMortality || 0))), 0);
   const totalMortality = activeBatches.reduce((sum, b) => sum + (b.cumulativeMortality || 0), 0);
   const totalInitial = activeBatches.reduce((sum, b) => sum + (b.initialChickens || 0), 0);
 
@@ -33,17 +34,27 @@ export default function FarmSummary({ farm, batches, onNavigateToBatch, onNaviga
   const forecast = latestActiveBatch?.latestForecast || null;
 
   useEffect(() => {
-    fetchRecentDiagnosis();
+    setRecentDiagnosis(null);
+    if (farm?._id) {
+      fetchRecentDiagnosis();
+    } else {
+      setLoadingDiagnosis(false);
+    }
   }, [farm?._id]);
 
   const fetchRecentDiagnosis = async () => {
+    setLoadingDiagnosis(true);
     try {
-      const res = await fetch(`/api/history?farmId=${farm?._id}&type=disease&limit=1`);
+      const res = await fetch(`/api/history?farmId=${farm._id}&type=disease&limit=1`);
       const data = await res.json();
       if (data.success && data.history?.length > 0) {
         setRecentDiagnosis(data.history[0]);
+      } else {
+        setRecentDiagnosis(null);
       }
-    } catch {}
+    } catch {
+      setRecentDiagnosis(null);
+    }
     finally { setLoadingDiagnosis(false); }
   };
 
@@ -205,7 +216,11 @@ export default function FarmSummary({ farm, batches, onNavigateToBatch, onNaviga
                 </div>
                 <div className="flex justify-between items-center py-2 border-b border-slate-800/60 text-[11px]">
                   <span className="text-slate-400">Current Age</span>
-                  <span className="text-slate-200 font-bold">{latestActiveBatch?.currentAgeDays || 0} days</span>
+                  <span className="text-slate-200 font-bold">
+                    {latestActiveBatch?.batchStartDate
+                      ? computeClientAgeDays(latestActiveBatch)
+                      : (latestActiveBatch?.currentAge ?? latestActiveBatch?.currentAgeDays ?? 0)} days
+                  </span>
                 </div>
                 <div className="flex justify-between items-center py-2 text-[11px]">
                   <span className="text-slate-400">Cycle Length</span>

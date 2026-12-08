@@ -147,6 +147,42 @@ const DailyLogSchema = new mongoose.Schema(
     },
 
     /**
+     * Feed cost spent today (BDT).
+     */
+    feedCost: {
+      type:    Number,
+      default: 0,
+      min:     [0, 'feedCost cannot be negative'],
+    },
+
+    /**
+     * Medicine / vaccine / supplement cost spent today (BDT).
+     */
+    medicineCost: {
+      type:    Number,
+      default: 0,
+      min:     [0, 'medicineCost cannot be negative'],
+    },
+
+    /**
+     * Water intake today (Liters).
+     */
+    waterIntakeL: {
+      type:    Number,
+      default: 0,
+      min:     [0, 'waterIntakeL cannot be negative'],
+    },
+
+    /**
+     * Profit prediction snapshot captured when this day's log was saved.
+     * Enables day-by-day profit progress tracking.
+     */
+    profitSnapshot: {
+      type:    mongoose.Schema.Types.Mixed,
+      default: null,
+    },
+
+    /**
      * Number of birds that died today.
      * Validated by the route handler: must be ≤ liveBirdsAtStartOfDay.
      * Added to Batch.cumulativeMortality atomically after each write.

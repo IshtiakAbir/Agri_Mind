@@ -230,9 +230,10 @@ class InMemoryStore {
     return obj;
   }
   listFarms(userId) {
+    if (!userId) return [];
     const result = [];
     for (const f of this.farms.values()) {
-      if (!userId || !f.userId || String(f.userId) === String(userId)) {
+      if (f.userId && String(f.userId) === String(userId)) {
         result.push(f);
       }
     }
@@ -254,9 +255,13 @@ class InMemoryStore {
     return obj;
   }
   listBatches(farmIds = null) {
+    if (!Array.isArray(farmIds) || farmIds.length === 0) {
+      return [];
+    }
+    const allowedIds = farmIds.map(String);
     const result = [];
     for (const b of this.batches.values()) {
-      if (!farmIds || farmIds.length === 0 || farmIds.map(String).includes(String(b.farmId))) {
+      if (allowedIds.includes(String(b.farmId))) {
         result.push(b);
       }
     }

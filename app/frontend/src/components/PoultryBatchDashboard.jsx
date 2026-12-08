@@ -1,4 +1,5 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useContext, useRef } from 'react';
+import { BatchContext, computeClientProfitForecast } from '../context/BatchContext';
 import {
   Calendar as CalendarIcon,
   CalendarDays,
@@ -22,7 +23,10 @@ import {
   RotateCcw,
   ArrowRight,
   SlidersHorizontal,
-  Info
+  Info,
+  TrendingUp,
+  DollarSign,
+  AlertCircle
 } from 'lucide-react';
 
 /**
@@ -35,13 +39,30 @@ import {
  * =============================================================================
  */
 
+function getTodayYMD() {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Dhaka',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(new Date());
+  } catch {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+}
+
 /**
  * Calculates flock age and status for any target calendar date.
  * @param {string} targetDateStr - Target date in YYYY-MM-DD
  * @param {string} placementDateStr - Batch start date in YYYY-MM-DD
- * @param {number} initialAgeDays - Age of chicks on arrival day (default 1)
+ * @param {number} initialAgeDays - Age of chicks on arrival day (default 0)
  */
-function getFlockAgeForDate(targetDateStr, placementDateStr, initialAgeDays = 1) {
+function getFlockAgeForDate(targetDateStr, placementDateStr, initialAgeDays = 0) {
   if (!targetDateStr || !placementDateStr) {
     return { status: 'unknown', age: null, label: '--', shortLabel: '--' };
   }
@@ -64,7 +85,8 @@ function getFlockAgeForDate(targetDateStr, placementDateStr, initialAgeDays = 1)
       };
     }
 
-    const age = Number(initialAgeDays || 1) + diffDays;
+    const baseAge = Number.isFinite(Number(initialAgeDays)) ? Number(initialAgeDays) : 0;
+    const age = baseAge + diffDays;
     return {
       status: 'active',
       diffDays,
@@ -88,15 +110,20 @@ function addDaysToDateStr(baseDateStr, days) {
   }
 }
 
-function normalizeDateToYMD(d, fallback = '2026-10-07') {
+function normalizeDateToYMD(d, fallback = getTodayYMD()) {
   if (!d) return fallback;
+  if (typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d.trim())) {
+    return d.trim();
+  }
   try {
     const dt = new Date(d);
     if (isNaN(dt.getTime())) return fallback;
-    const y = dt.getUTCFullYear();
-    const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
-    const day = String(dt.getUTCDate()).padStart(2, '0');
-    return `${y}-${m}-${day}`;
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Dhaka',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(dt);
   } catch {
     return fallback;
   }
@@ -107,36 +134,81 @@ export default function PoultryBatchDashboard({
   dashboardData = null,
   onRefresh = null
 }) {
+  const { submitDailyLog, updateBatchTask } = useContext(BatchContext) || {};
+  const todayStr = getTodayYMD();
+
   // ─── 1. Batch Identity & Date Configuration ──────────────────────────────────
-  // User example: placement on Oct 7, 2026 -> on Oct 9, 2026 it turns Day 3!
   const initialPlacementDate = useMemo(() => {
     if (batch?.batchStartDate) {
-      return normalizeDateToYMD(batch.batchStartDate, '2026-10-07');
+      return normalizeDateToYMD(batch.batchStartDate, todayStr);
     }
-    return batch?.startDate ? normalizeDateToYMD(batch.startDate, '2026-10-07') : '2026-10-07';
-  }, [batch]);
+    return batch?.startDate ? normalizeDateToYMD(batch.startDate, todayStr) : todayStr;
+  }, [batch?.batchStartDate, batch?.startDate]);
 
   const [startDate, setStartDate] = useState(initialPlacementDate);
-  const [initialAge, setInitialAge] = useState(1); // Placement day = Day 1
-  const [referenceDate, setReferenceDate] = useState('2026-10-09'); // Default viewing date: Oct 9, 2026 (Day 3)
-  const [selectedDateStr, setSelectedDateStr] = useState('2026-10-09'); // Selected on calendar
-  
-  // Keep calendar month aligned with selected date (October 2026 = month 9)
-  const [currentMonth, setCurrentMonth] = useState({ year: 2026, month: 9 });
+  const [initialAge, setInitialAge] = useState(() => Number(batch?.initialAverageAgeDays ?? 0));
+  const [referenceDate, setReferenceDate] = useState(todayStr);
+  const [selectedDateStr, setSelectedDateStr] = useState(todayStr);
+  const isManualRefDateRef = useRef(false);
+
+  const [currentMonth, setCurrentMonth] = useState(() => {
+    const [y, m] = todayStr.split('-').map(Number);
+    return { year: y, month: m - 1 };
+  });
 
   useEffect(() => {
-    if (initialPlacementDate) {
-      setStartDate(initialPlacementDate);
-    }
-  }, [initialPlacementDate]);
+    setStartDate(initialPlacementDate);
+    setInitialAge(Number(batch?.initialAverageAgeDays ?? 0));
+  }, [batch?._id, initialPlacementDate, batch?.initialAverageAgeDays]);
+
+  // Auto-advance referenceDate when crossing midnight (24h boundary) or returning to tab
+  useEffect(() => {
+    let lastKnownToday = getTodayYMD();
+
+    const checkDayRollover = () => {
+      const currentToday = getTodayYMD();
+      if (currentToday !== lastKnownToday) {
+        const previousToday = lastKnownToday;
+        lastKnownToday = currentToday;
+        if (!isManualRefDateRef.current) {
+          setReferenceDate(currentToday);
+          setSelectedDateStr(prev => (prev === previousToday ? currentToday : prev));
+          const [ny, nm] = currentToday.split('-').map(Number);
+          setCurrentMonth({ year: ny, month: nm - 1 });
+        }
+        if (typeof onRefresh === 'function') {
+          onRefresh();
+        }
+      }
+    };
+
+    const timer = setInterval(checkDayRollover, 60 * 1000);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        checkDayRollover();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', checkDayRollover);
+
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', checkDayRollover);
+    };
+  }, [onRefresh]);
 
   const batchInfo = useMemo(() => {
+    const resolvedFarmName =
+      batch?.farmId?.farmName ||
+      batch?.farmName ||
+      'Your Farm';
     return {
-      batchNumber: batch?.batchName || 'Batch #A-104',
-      breed: batch?.chickenType ? `${batch.chickenType} (Broiler)` : 'Cobb 500 (Broiler)',
-      farmName: batch?.farmName || 'Gazipur Green Agro — Shed 02',
-      initialFlockSize: batch?.initialChickens || 2500,
-      currentLiveBirds: dashboardData?.metrics?.liveBirds ?? (batch?.initialChickens ? Math.max(0, batch.initialChickens - (batch?.cumulativeMortality || 12)) : 2488),
+      batchNumber: batch?.batchName || 'Flock Batch',
+      breed: batch?.chickenType || 'Broiler',
+      farmName: resolvedFarmName,
+      initialFlockSize: batch?.initialChickens || 0,
+      currentLiveBirds: dashboardData?.metrics?.liveBirds ?? (batch?.initialChickens ? Math.max(0, batch.initialChickens - (batch?.cumulativeMortality || 0)) : 0),
       targetHarvestDays: batch?.cycleLengthDays || 35,
       targetHarvestWeight: `${batch?.targetHarvestWeightKg || 2.10} kg`
     };
@@ -153,48 +225,43 @@ export default function PoultryBatchDashboard({
     return getFlockAgeForDate(selectedDateStr, startDate, initialAge);
   }, [selectedDateStr, startDate, initialAge]);
 
-  // ─── 3. Daily Check-in Database State ───────────────────────────────────────
-  const [logs, setLogs] = useState({
-    '2026-10-07': {
-      completed: true,
-      mortality: 4,
-      feedConsumed: 95,
-      waterIntake: 230,
-      avgWeight: 44,
-      waterFlushed: true,
-      ventilationChecked: true,
-      litterChecked: true,
-      notes: 'Arrival placement. Brooder set to 33°C. Chicks received with high uniformity.'
-    },
-    '2026-10-08': {
-      completed: true,
-      mortality: 2,
-      feedConsumed: 105,
-      waterIntake: 245,
-      avgWeight: 52,
-      waterFlushed: true,
-      ventilationChecked: true,
-      litterChecked: true,
-      notes: 'Day 2 routine completed. Activity and water intake normal.'
-    },
-    '2026-10-09': {
-      completed: false, // Pending for today (Day 3)
-      mortality: 1,
-      feedConsumed: 115,
-      waterIntake: 260,
-      avgWeight: 60,
-      waterFlushed: true,
-      ventilationChecked: false,
-      litterChecked: false,
-      notes: ''
+  // ─── 3. Daily Check-in State (Synced to Active Batch Only) ──────────────────
+  const [logs, setLogs] = useState({});
+
+  useEffect(() => {
+    const mapped = {};
+    const combinedLogs = [
+      ...(Array.isArray(dashboardData?.recentLogs) ? dashboardData.recentLogs : []),
+      ...(dashboardData?.todayLog ? [dashboardData.todayLog] : [])
+    ];
+    for (const item of combinedLogs) {
+      if (!item || !item.logDay) continue;
+      const morningDone = Boolean(item.morning?.feedCompleted || item.morningRoutine?.completed);
+      const eveningDone = Boolean(item.evening?.feedCompleted || item.eveningRoutine?.completed);
+      mapped[item.logDay] = {
+        completed: morningDone || eveningDone || (item.feedAmountKg > 0) || (item.feedCost > 0) || (item.medicineCost > 0) || (item.mortalityCount > 0),
+        mortality: item.mortalityCount ?? 0,
+        feedConsumed: item.feedAmountKg ?? 0,
+        feedCost: item.feedCost ?? 0,
+        medicineCost: item.medicineCost ?? 0,
+        waterIntake: item.waterIntakeL ?? '',
+        avgWeight: item.avgBodyWeightG ?? '',
+        waterFlushed: Boolean(item.morning?.waterRefilled),
+        ventilationChecked: false,
+        litterChecked: false,
+        notes: item.symptomNotes || item.notes || ''
+      };
     }
-  });
+    setLogs(mapped);
+  }, [batch?._id, dashboardData?.recentLogs, dashboardData?.todayLog]);
 
   // Active form values for the selected calendar date
   const activeLog = logs[selectedDateStr] || {
     completed: false,
     mortality: '',
     feedConsumed: '',
+    feedCost: '',
+    medicineCost: '',
     waterIntake: '',
     avgWeight: '',
     waterFlushed: false,
@@ -205,12 +272,17 @@ export default function PoultryBatchDashboard({
 
   const [formValues, setFormValues] = useState(activeLog);
   const [saveSuccessNotice, setSaveSuccessNotice] = useState(false);
+  const [saveErrorNotice, setSaveErrorNotice] = useState(null);
+  const [savingLog, setSavingLog] = useState(false);
+  const [completingTaskId, setCompletingTaskId] = useState(null);
 
   useEffect(() => {
     const existing = logs[selectedDateStr] || {
       completed: false,
       mortality: '',
       feedConsumed: '',
+      feedCost: '',
+      medicineCost: '',
       waterIntake: '',
       avgWeight: '',
       waterFlushed: false,
@@ -220,27 +292,103 @@ export default function PoultryBatchDashboard({
     };
     setFormValues(existing);
     setSaveSuccessNotice(false);
+    setSaveErrorNotice(null);
   }, [selectedDateStr, logs]);
 
   const handleFormChange = (field, value) => {
     setFormValues(prev => ({ ...prev, [field]: value }));
   };
 
-  const handleSaveCheckIn = (e) => {
+  // Live profit forecast preview factoring mortality rate, feed cost, medicine cost & flock purchase cost
+  const liveForecastPreview = useMemo(() => {
+    if (!batch) return null;
+    const existingDay = logs[selectedDateStr] || {};
+    const prevMortality = Number(existingDay.mortality || 0);
+    const prevFeedKg = Number(existingDay.feedConsumed || 0);
+    const prevFeedCost = Number(existingDay.feedCost || 0);
+    const prevMedCost = Number(existingDay.medicineCost || 0);
+
+    const newMortality = Number(formValues.mortality) || 0;
+    const newFeedKg = Number(formValues.feedConsumed) || 0;
+    const feedPrice = Number(batch?.feedPricePerKg || batch?.feedCostPerKg || 0);
+    const hasExplicitFeedCost = formValues.feedCost !== '' && formValues.feedCost !== null && formValues.feedCost !== undefined;
+    const newFeedCost = hasExplicitFeedCost
+      ? (Number(formValues.feedCost) || 0)
+      : (newFeedKg > 0 && feedPrice > 0 ? Math.round(newFeedKg * feedPrice) : 0);
+    const newMedCost = Number(formValues.medicineCost) || 0;
+
+    return computeClientProfitForecast(batch, {
+      cumulativeMortality: Math.max(0, (batch.cumulativeMortality || 0) + (newMortality - prevMortality)),
+      cumulativeFeedKg: Math.max(0, (batch.cumulativeFeedKg || 0) + (newFeedKg - prevFeedKg)),
+      cumulativeFeedCost: Math.max(0, (batch.cumulativeFeedCost || 0) + (newFeedCost - prevFeedCost)),
+      cumulativeMedicineCost: Math.max(0, (batch.cumulativeMedicineCost || 0) + (newMedCost - prevMedCost)),
+      currentAgeDays: currentFlockAgeInfo.status === 'active' ? currentFlockAgeInfo.age : (batch.currentAgeDays ?? 0),
+    });
+  }, [batch, logs, selectedDateStr, formValues, currentFlockAgeInfo]);
+
+  const handleSaveCheckIn = async (e) => {
     e.preventDefault();
+    setSaveErrorNotice(null);
+    const mortalityNum = Number(formValues.mortality) || 0;
+    const feedNum = Number(formValues.feedConsumed) || 0;
+    const feedPrice = Number(batch?.feedPricePerKg || batch?.feedCostPerKg || 0);
+    const hasExplicitFeedCost = formValues.feedCost !== '' && formValues.feedCost !== null && formValues.feedCost !== undefined;
+    const feedCostNum = hasExplicitFeedCost
+      ? (Number(formValues.feedCost) || 0)
+      : (feedNum > 0 && feedPrice > 0 ? Math.round(feedNum * feedPrice) : 0);
+    const medicineCostNum = Number(formValues.medicineCost) || 0;
+    const waterIntakeNum = Number(formValues.waterIntake) || 0;
+    const avgWeightNum = formValues.avgWeight !== '' && formValues.avgWeight != null ? Number(formValues.avgWeight) : null;
+
+    if (batch?._id && typeof submitDailyLog === 'function') {
+      setSavingLog(true);
+      const hour = new Date().getHours();
+      const session = hour < 12 ? 'morning' : 'evening';
+      const result = await submitDailyLog(batch._id, {
+        session,
+        logDay: selectedDateStr,
+        feedCompleted: true,
+        waterRefilled: Boolean(formValues.waterFlushed),
+        feedAmountKg: feedNum,
+        feedCost: feedCostNum,
+        medicineCost: medicineCostNum,
+        waterIntakeL: waterIntakeNum,
+        mortalityCount: mortalityNum,
+        avgBodyWeightG: avgWeightNum,
+        symptomNotes: formValues.notes || '',
+        replaceDayTotals: true
+      });
+      setSavingLog(false);
+      if (!result?.success) {
+        setSaveErrorNotice(result?.message || 'Could not save daily check-in.');
+        return;
+      }
+    }
+
     setLogs(prev => ({
       ...prev,
       [selectedDateStr]: {
         ...formValues,
         completed: true,
-        mortality: Number(formValues.mortality) || 0,
-        feedConsumed: Number(formValues.feedConsumed) || 0,
-        waterIntake: Number(formValues.waterIntake) || 0,
-        avgWeight: Number(formValues.avgWeight) || 0
+        mortality: mortalityNum,
+        feedConsumed: feedNum,
+        feedCost: feedCostNum,
+        medicineCost: medicineCostNum,
+        waterIntake: waterIntakeNum,
+        avgWeight: avgWeightNum ?? 0
       }
     }));
     setSaveSuccessNotice(true);
     setTimeout(() => setSaveSuccessNotice(false), 3000);
+  };
+
+  const handleQuickCompleteReminder = async (task) => {
+    if (!batch?._id || !task?._id || typeof updateBatchTask !== 'function') return;
+    setCompletingTaskId(task._id);
+    await updateBatchTask(batch._id, task._id, {
+      status: task.status === 'Completed' ? 'Pending' : 'Completed'
+    });
+    setCompletingTaskId(null);
   };
 
   // ─── 4. Dynamic Predictive Task Schedule (Tied to Flock Age) ────────────────
@@ -307,19 +455,49 @@ export default function PoultryBatchDashboard({
     }
   ], []);
 
-  // Compute exact task calendar date based on placement date and target flock age
+  // Compute exact task calendar date based on backend tasks or age milestones
   const scheduledTasks = useMemo(() => {
+    const backendTasks = Array.isArray(dashboardData?.tasksDue) ? dashboardData.tasksDue : [];
+    if (backendTasks.length > 0) {
+      return backendTasks.map((t, idx) => {
+        const dateStr = t.dueDate ? normalizeDateToYMD(t.dueDate, startDate) : addDaysToDateStr(startDate, t.dayNumber || t.targetAgeDays || 0);
+        const ageNum = t.dayNumber ?? t.targetAgeDays ?? 0;
+        return {
+          _id: t._id,
+          id: t._id || `db-task-${idx}`,
+          title: t.title,
+          category: t.category || 'Vaccination',
+          icon: t.category === 'Weighing' ? Scale : t.category === 'Feed Transition' ? Wheat : Syringe,
+          badge: t.status === 'Completed' ? 'Completed' : t.status === 'Overdue' ? 'Overdue' : (t.isCritical ? 'Critical' : 'Upcoming'),
+          badgeColor: t.status === 'Completed' ? 'emerald' : t.status === 'Overdue' || t.isCritical ? 'rose' : 'blue',
+          status: t.status || 'Pending',
+          notes: t.instructions || t.description || '',
+          date: dateStr,
+          flockAge: ageNum,
+        };
+      });
+    }
+
     return taskTemplates.map(tmpl => {
-      // If arrival is Day 1, target age 3 happens on placementDate + 2 days
-      const daysAfterPlacement = Math.max(0, (tmpl.targetFlockAge - Number(initialAge || 1)));
+      const baseAge = Number.isFinite(Number(initialAge)) ? Number(initialAge) : 0;
+      const daysAfterPlacement = Math.max(0, tmpl.targetFlockAge - baseAge);
       const taskDate = addDaysToDateStr(startDate, daysAfterPlacement);
       return {
         ...tmpl,
+        status: 'Pending',
         date: taskDate,
         flockAge: tmpl.targetFlockAge
       };
     });
-  }, [taskTemplates, startDate, initialAge]);
+  }, [dashboardData?.tasksDue, taskTemplates, startDate, initialAge]);
+
+  // Reminders relevant to the active check-in (overdue, due on selected date, or next upcoming)
+  const checkInReminders = useMemo(() => {
+    const pendingOrOverdue = scheduledTasks.filter(t => t.status !== 'Completed');
+    const dueOrNear = pendingOrOverdue.filter(t => t.status === 'Overdue' || t.date >= selectedDateStr);
+    const list = (dueOrNear.length > 0 ? dueOrNear : pendingOrOverdue).slice(0, 4);
+    return list;
+  }, [scheduledTasks, selectedDateStr]);
 
   const tasksByDate = useMemo(() => {
     const map = {};
@@ -406,17 +584,12 @@ export default function PoultryBatchDashboard({
   };
 
   const handleResetToToday = () => {
-    const [ry, rm] = referenceDate.split('-').map(Number);
-    setCurrentMonth({ year: ry, month: rm - 1 });
-    setSelectedDateStr(referenceDate);
-  };
-
-  // Quick Preset Handlers
-  const handleApplyPreset = (presetStart, presetRef) => {
-    setStartDate(presetStart);
-    setReferenceDate(presetRef);
-    setSelectedDateStr(presetRef);
-    const [ry, rm] = presetRef.split('-').map(Number);
+    const today = getTodayYMD();
+    isManualRefDateRef.current = false;
+    setStartDate(initialPlacementDate);
+    setReferenceDate(today);
+    setSelectedDateStr(today);
+    const [ry, rm] = today.split('-').map(Number);
     setCurrentMonth({ year: ry, month: rm - 1 });
   };
 
@@ -479,12 +652,13 @@ export default function PoultryBatchDashboard({
                   type="date"
                   value={referenceDate}
                   onChange={(e) => {
+                    isManualRefDateRef.current = e.target.value !== getTodayYMD();
                     setReferenceDate(e.target.value);
                     setSelectedDateStr(e.target.value);
                   }}
                   className="w-full bg-slate-900 border border-slate-700 hover:border-indigo-500 text-slate-100 text-xs font-extrabold rounded-lg px-2.5 py-1.5 focus:border-indigo-500 focus:outline-none transition-colors cursor-pointer"
                 />
-                <span className="text-[10px] text-slate-500 mt-1 block">Simulated current date</span>
+                <span className="text-[10px] text-slate-500 mt-1 block">Live date (Asia/Dhaka)</span>
               </div>
 
               {/* 3. Initial Flock Age at Placement */}
@@ -496,42 +670,13 @@ export default function PoultryBatchDashboard({
                 <input
                   type="number"
                   min="0"
-                  max="30"
+                  max="300"
                   value={initialAge}
-                  onChange={(e) => setInitialAge(Number(e.target.value) || 0)}
+                  onChange={(e) => setInitialAge(Math.max(0, Number(e.target.value) || 0))}
                   className="w-full bg-slate-900 border border-slate-700 hover:border-amber-500 text-slate-100 text-xs font-extrabold rounded-lg px-2.5 py-1.5 focus:border-amber-500 focus:outline-none transition-colors"
                 />
-                <span className="text-[10px] text-slate-500 mt-1 block">Default: 1 (Day-Old-Chick)</span>
+                <span className="text-[10px] text-slate-500 mt-1 block">Age on placement date</span>
               </div>
-            </div>
-
-            {/* Quick Test Presets Bar */}
-            <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
-              <span className="text-[11px] font-semibold text-slate-500 flex items-center gap-1">
-                <SlidersHorizontal className="w-3 h-3 text-slate-400" />
-                Quick Presets:
-              </span>
-              <button
-                type="button"
-                onClick={() => handleApplyPreset('2026-10-07', '2026-10-09')}
-                className="px-2.5 py-1 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/40 text-indigo-300 text-[11px] font-bold transition-all cursor-pointer"
-              >
-                Oct 7 Start ➔ Oct 9 (Day 3)
-              </button>
-              <button
-                type="button"
-                onClick={() => handleApplyPreset('2026-10-07', '2026-10-07')}
-                className="px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 text-[11px] font-medium transition-all cursor-pointer"
-              >
-                Oct 7 Start ➔ Oct 7 (Day 1)
-              </button>
-              <button
-                type="button"
-                onClick={() => handleApplyPreset('2026-10-01', '2026-10-09')}
-                className="px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 text-[11px] font-medium transition-all cursor-pointer"
-              >
-                Oct 1 Start ➔ Oct 9 (Day 9)
-              </button>
             </div>
           </div>
 
@@ -837,16 +982,22 @@ export default function PoultryBatchDashboard({
               )}
             </div>
 
-            {/* Success notification */}
+            {/* Success / Error notifications */}
             {saveSuccessNotice && (
               <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs flex items-center gap-2 animate-fadeIn">
                 <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span>Daily log saved successfully! Calendar updated with completed checkmark.</span>
+                <span>Daily log saved! Costs, mortality &amp; profit prediction updated.</span>
+              </div>
+            )}
+            {saveErrorNotice && (
+              <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                <span>{saveErrorNotice}</span>
               </div>
             )}
 
             <form onSubmit={handleSaveCheckIn} className="space-y-4">
-              {/* Telemetry Inputs Grid */}
+              {/* Telemetry & Daily Cost Inputs Grid */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">
@@ -870,10 +1021,40 @@ export default function PoultryBatchDashboard({
                     type="number"
                     step="0.1"
                     min="0"
-                    placeholder="e.g. 115"
+                    placeholder="e.g. 50"
                     value={formValues.feedConsumed}
                     onChange={(e) => handleFormChange('feedConsumed', e.target.value)}
                     className="w-full bg-slate-950 border border-slate-800 focus:border-indigo-500 rounded-xl px-3 py-2 text-xs font-bold text-slate-100 focus:outline-none transition-colors"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[11px] font-semibold text-emerald-400 uppercase tracking-wider block mb-1">
+                    Feed Cost (BDT ৳)
+                  </label>
+                  <input
+                    type="number"
+                    step="1"
+                    min="0"
+                    placeholder="e.g. 3250"
+                    value={formValues.feedCost}
+                    onChange={(e) => handleFormChange('feedCost', e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-3 py-2 text-xs font-bold text-slate-100 focus:outline-none transition-colors"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[11px] font-semibold text-amber-400 uppercase tracking-wider block mb-1">
+                    Medicine Cost (BDT ৳)
+                  </label>
+                  <input
+                    type="number"
+                    step="1"
+                    min="0"
+                    placeholder="e.g. 450"
+                    value={formValues.medicineCost}
+                    onChange={(e) => handleFormChange('medicineCost', e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-3 py-2 text-xs font-bold text-slate-100 focus:outline-none transition-colors"
                   />
                 </div>
 
@@ -908,6 +1089,91 @@ export default function PoultryBatchDashboard({
                 </div>
               </div>
 
+              {/* Live Predicted Forecast Preview inside Daily Check-in */}
+              {liveForecastPreview && (
+                <div className="p-3.5 rounded-2xl bg-slate-950/90 border border-emerald-500/30 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
+                      <TrendingUp className="w-3.5 h-3.5" />
+                      Live Profit Forecast
+                    </span>
+                    <span className={`text-sm font-extrabold ${liveForecastPreview.predictedProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                      ৳ {liveForecastPreview.predictedProfit.toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[10px] text-slate-400 pt-1 border-t border-slate-800/80">
+                    <div className="flex justify-between">
+                      <span>Flock Purchase:</span>
+                      <span className="text-slate-200 font-semibold">৳{liveForecastPreview.flockPurchaseCost.toLocaleString()}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>Mortality Rate:</span>
+                      <span className={`font-semibold ${liveForecastPreview.mortalityRatePct > 5 ? 'text-rose-400' : 'text-slate-200'}`}>
+                        {liveForecastPreview.mortalityRatePct}%
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>Feed Costs:</span>
+                      <span className="text-slate-200 font-semibold">৳{liveForecastPreview.feedCostToDate.toLocaleString()}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>Medicine Costs:</span>
+                      <span className="text-slate-200 font-semibold">৳{liveForecastPreview.medicineCostToDate.toLocaleString()}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>Spent To Date:</span>
+                      <span className="text-amber-300 font-semibold">৳{liveForecastPreview.totalSpentToDate.toLocaleString()}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>Proj. Revenue:</span>
+                      <span className="text-slate-200 font-semibold">৳{liveForecastPreview.projectedRevenue.toLocaleString()}</span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Upcoming Predictive Reminders Inside Daily Check-in */}
+              {checkInReminders.length > 0 && (
+                <div className="p-3 rounded-2xl bg-slate-950/70 border border-indigo-500/25 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-indigo-300 uppercase tracking-wider flex items-center gap-1.5">
+                      <Bell className="w-3.5 h-3.5 text-indigo-400" />
+                      Upcoming Predictive Reminders
+                    </span>
+                    <span className="text-[10px] text-slate-500 font-mono">{checkInReminders.length} active</span>
+                  </div>
+                  <div className="space-y-1.5">
+                    {checkInReminders.map((rem) => (
+                      <div
+                        key={rem.id}
+                        className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-slate-900/90 border border-slate-800 text-[11px]"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="font-semibold text-slate-200 truncate">{rem.title}</p>
+                          <p className="text-[10px] text-slate-400 font-mono">
+                            {rem.date} • Day {rem.flockAge}
+                          </p>
+                        </div>
+                        {rem._id ? (
+                          <button
+                            type="button"
+                            disabled={completingTaskId === rem._id}
+                            onClick={() => handleQuickCompleteReminder(rem)}
+                            className="px-2 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-[10px] font-bold shrink-0 cursor-pointer disabled:opacity-50"
+                          >
+                            {completingTaskId === rem._id ? '...' : 'Done'}
+                          </button>
+                        ) : (
+                          <span className="text-[9px] px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 font-bold shrink-0">
+                            {rem.badge}
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* House Hygiene & Biosecurity Checklist */}
               <div className="space-y-2 pt-1 border-t border-slate-800">
                 <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block">
@@ -932,7 +1198,7 @@ export default function PoultryBatchDashboard({
                       onChange={(e) => handleFormChange('ventilationChecked', e.target.checked)}
                       className="rounded border-slate-700 text-indigo-600 focus:ring-indigo-500 bg-slate-900"
                     />
-                    <span>Ventilation fans & curtains calibrated</span>
+                    <span>Ventilation fans &amp; curtains calibrated</span>
                   </label>
 
                   <label className="flex items-center gap-2 p-2 rounded-xl bg-slate-950/60 border border-slate-800/80 hover:border-slate-700 cursor-pointer text-xs text-slate-300">
@@ -942,7 +1208,7 @@ export default function PoultryBatchDashboard({
                       onChange={(e) => handleFormChange('litterChecked', e.target.checked)}
                       className="rounded border-slate-700 text-indigo-600 focus:ring-indigo-500 bg-slate-900"
                     />
-                    <span>Litter dryness & ammonia odor verified</span>
+                    <span>Litter dryness &amp; ammonia odor verified</span>
                   </label>
                 </div>
               </div>
@@ -950,10 +1216,11 @@ export default function PoultryBatchDashboard({
               {/* Action Button */}
               <button
                 type="submit"
-                className="w-full py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-extrabold text-xs flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/40 transition-all cursor-pointer"
+                disabled={savingLog}
+                className="w-full py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-extrabold text-xs flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/40 transition-all cursor-pointer disabled:opacity-60"
               >
                 <Check className="w-4 h-4" />
-                {logs[selectedDateStr]?.completed ? 'Update Daily Log' : 'Mark Day as Complete'}
+                {savingLog ? 'Saving & Updating Forecast...' : (logs[selectedDateStr]?.completed ? 'Update Daily Log & Forecast' : 'Save Daily Check-in & Forecast')}
               </button>
             </form>
           </div>

@@ -99,9 +99,17 @@ export default function Dashboard({ setActiveTab, setActiveFarmId, onFarmRegiste
       ]);
       if (farmsRes.status === 'fulfilled') {
         const d = await farmsRes.value.json();
-        if (d.success && d.farms) {
-          const totalBirds = d.farms.reduce((s, f) => s + (f.initialChickens || f.totalChickens || 0), 0);
-          setStats(prev => ({ ...prev, totalFarms: d.farms.length, totalBirds }));
+        if (d.success) {
+          if (d.stats) {
+            setStats(prev => ({
+              ...prev,
+              totalFarms: d.stats.totalFarms || 0,
+              totalBirds: d.stats.totalBirds || 0,
+            }));
+          } else if (d.farms) {
+            const totalBirds = d.farms.reduce((s, f) => s + (f.initialChickens || f.totalChickens || 0), 0);
+            setStats(prev => ({ ...prev, totalFarms: d.farms.length, totalBirds }));
+          }
         }
       }
       if (histRes.status === 'fulfilled') {

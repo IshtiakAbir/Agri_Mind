@@ -202,7 +202,110 @@ function calculateProfitInstant(data) {
   }
 }
 
+/**
+ * Computes real-time batch profit forecast from flock purchase cost, mortality rate,
+ * cumulative feed costs, cumulative medicine costs, and breed growth parameters.
+ * Runs synchronously (<1ms) so every daily check-in immediately updates profit progress.
+ */
+function calculateBatchProfitForecast(batch = {}, overrides = {}) {
+  const chickenType = (batch.chickenType || 'Broiler').trim();
+  const profile = BREED_PROFILES[chickenType] || BREED_PROFILES.Broiler;
+
+  const initialChickens = Math.max(1, Number(batch.initialChickens || 1));
+  const cumulativeMortality = Math.max(
+    0,
+    Math.min(initialChickens, Number(overrides.cumulativeMortality ?? batch.cumulativeMortality ?? 0))
+  );
+  const survivingBirds = Math.max(0, initialChickens - cumulativeMortality);
+  const mortalityRate = cumulativeMortality / initialChickens;
+  const mortalityRatePct = Math.round(mortalityRate * 10000) / 100;
+
+  const explicitFlockCost = Number(overrides.flockPurchaseCost ?? batch.flockPurchaseCost ?? 0);
+  const perChickCost = Number(batch.chickCostPerBird || 0);
+  const flockPurchaseCost = Math.round(
+    (explicitFlockCost > 0 ? explicitFlockCost : perChickCost * initialChickens) * 100
+  ) / 100;
+
+  const cumulativeFeedKg = Math.max(0, Number(overrides.cumulativeFeedKg ?? batch.cumulativeFeedKg ?? 0));
+  const rawFeedCost = overrides.cumulativeFeedCost ?? batch.cumulativeFeedCost;
+  const baseFeedPrice = Math.max(0, Number(batch.feedPricePerKg || batch.feedCostPerKg || 55));
+
+  // Use explicit cumulativeFeedCost when recorded; if 0 while feed kg was logged, estimate from feedPricePerKg
+  const cumulativeFeedCost = Math.round(
+    Math.max(
+      0,
+      rawFeedCost !== undefined && rawFeedCost !== null && (Number(rawFeedCost) > 0 || cumulativeFeedKg === 0)
+        ? Number(rawFeedCost)
+        : cumulativeFeedKg * baseFeedPrice
+    ) * 100
+  ) / 100;
+
+  // Prefer actual observed feed price per kg if both feedCost and feedKg were logged
+  const effectiveFeedPricePerKg = (cumulativeFeedKg > 0 && cumulativeFeedCost > 0)
+    ? (cumulativeFeedCost / cumulativeFeedKg)
+    : baseFeedPrice;
+
+  const cumulativeMedicineCost = Math.round(
+    Math.max(0, Number(overrides.cumulativeMedicineCost ?? batch.cumulativeMedicineCost ?? 0)) * 100
+  ) / 100;
+
+  const totalSpentToDate = Math.round((flockPurchaseCost + cumulativeFeedCost + cumulativeMedicineCost) * 100) / 100;
+
+  const cycleLengthDays = Math.max(1, Number(batch.cycleLengthDays || (chickenType === 'Layer' ? 365 : 35)));
+  const currentAgeDays = Math.max(0, Number(overrides.currentAgeDays ?? batch.currentAgeDays ?? batch.currentAge ?? 0));
+  const clampedAge = Math.min(cycleLengthDays, currentAgeDays);
+  const remainingDays = Math.max(0, cycleLengthDays - clampedAge);
+
+  const targetWeightKg = Math.max(0.1, Number(batch.targetHarvestWeightKg || profile.defaultWeight));
+  const defaultSalePrice = Math.round((profile.priceRange[0] + profile.priceRange[1]) / 2);
+  const salePricePerKg = Math.max(0, Number(batch.expectedSalePricePerKg || defaultSalePrice));
+
+  const chickenRevenue = survivingBirds * targetWeightKg * salePricePerKg * (chickenType === 'Layer' ? 0.35 : 1.0);
+  let eggRevenue = 0;
+  if (chickenType === 'Layer') {
+    const layDays = Math.max(0, cycleLengthDays - 135);
+    eggRevenue = survivingBirds * profile.baseLayRate * layDays * 11.5;
+  }
+  const grossProjectedRevenue = chickenRevenue + eggRevenue;
+
+  // Extra biological efficiency penalty when mortality exceeds 2%
+  const excessMortalityPenalty = Math.max(0, (mortalityRate - 0.02) * 0.45);
+  const efficiencyFactor = Math.max(0.5, 1 - excessMortalityPenalty);
+  const projectedRevenue = Math.round(grossProjectedRevenue * efficiencyFactor);
+
+  // Projected total feed cost = actual feed cost spent to date + expected remaining feed cost for remaining days
+  const expectedCycleFeedCost = survivingBirds * targetWeightKg * profile.optimalFCR * effectiveFeedPricePerKg;
+  const projectedRemainingFeedCost = remainingDays > 0
+    ? Math.round(expectedCycleFeedCost * (remainingDays / cycleLengthDays))
+    : 0;
+  const projectedTotalFeedCost = Math.round(cumulativeFeedCost + projectedRemainingFeedCost);
+
+  const projectedTotalCost = Math.round(flockPurchaseCost + projectedTotalFeedCost + cumulativeMedicineCost);
+  const predictedProfit = Math.round(projectedRevenue - projectedTotalCost);
+  const margin = Math.max(1500, Math.round(Math.abs(projectedRevenue) * 0.08));
+
+  return {
+    predictedProfit,
+    low: predictedProfit - margin,
+    high: predictedProfit + margin,
+    projectedRevenue,
+    projectedTotalCost,
+    projectedTotalFeedCost,
+    projectedRemainingFeedCost,
+    totalSpentToDate,
+    flockPurchaseCost,
+    feedCostToDate: cumulativeFeedCost,
+    medicineCostToDate: cumulativeMedicineCost,
+    mortalityRatePct,
+    survivingBirds,
+    computedAt: new Date(),
+    modelVersion: 'v2.1-live-cost',
+    isStale: false
+  };
+}
+
 module.exports = {
   calculateProfitInstant,
+  calculateBatchProfitForecast,
   BREED_PROFILES
 };

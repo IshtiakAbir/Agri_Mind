@@ -27,9 +27,18 @@ export default function MyFarm({
 
   // Fetch all registered farms
   const fetchAllFarms = async () => {
+    const authToken = localStorage.getItem('token');
+    if (!authToken) {
+      setFarms([]);
+      setFarm(null);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
-      const res = await fetch('/api/farms');
+      const res = await fetch('/api/farms', {
+        headers: { 'Authorization': `Bearer ${authToken}` }
+      });
       const data = await res.json();
       if (data.success && data.farms && data.farms.length > 0) {
         setFarms(data.farms);
@@ -104,9 +113,13 @@ export default function MyFarm({
     setSubmitting(true);
     setError(null);
     try {
+      const authToken = localStorage.getItem('token');
       const res = await fetch(`/api/farms/${farm._id}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(authToken ? { 'Authorization': `Bearer ${authToken}` } : {})
+        },
         body: JSON.stringify(formData)
       });
       const data = await res.json();
@@ -126,7 +139,11 @@ export default function MyFarm({
 
   const handleDelete = async () => {
     try {
-      const res = await fetch(`/api/farms/${farm._id}`, { method: 'DELETE' });
+      const authToken = localStorage.getItem('token');
+      const res = await fetch(`/api/farms/${farm._id}`, {
+        method: 'DELETE',
+        headers: authToken ? { 'Authorization': `Bearer ${authToken}` } : {}
+      });
       const data = await res.json();
       if (data.success) {
         setShowDeleteConfirm(false);

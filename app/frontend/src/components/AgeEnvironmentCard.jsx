@@ -19,6 +19,7 @@ import {
   AlertTriangle,
   RefreshCw
 } from 'lucide-react';
+import { computeClientAgeDays } from '../context/BatchContext';
 
 function RangeBar({ label, value, min, max, unit = '', icon: Icon, color = 'emerald' }) {
   const safeMin = min ?? 0;
@@ -70,7 +71,9 @@ function RangeBar({ label, value, min, max, unit = '', icon: Icon, color = 'emer
 }
 
 export default function AgeEnvironmentCard({ batch, dashboardData, weather }) {
-  const ageDays = batch?.currentAgeDays ?? dashboardData?.ageDays ?? 0;
+  const ageDays = batch?.batchStartDate
+    ? computeClientAgeDays(batch)
+    : (dashboardData?.ageDays ?? batch?.currentAge ?? batch?.currentAgeDays ?? 0);
   const cycleDays = batch?.cycleLengthDays ?? 35;
   const progressPct = Math.min(100, Math.round((ageDays / cycleDays) * 100));
   const liveBirds = dashboardData?.metrics?.liveBirds ?? Math.max(0, (batch?.initialChickens || 0) - (batch?.cumulativeMortality || 0));
