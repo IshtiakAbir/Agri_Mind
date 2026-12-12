@@ -1,0 +1,12 @@
+{
+  "status": "ready",
+  "riskLevel": "Moderate",
+  "classProbabilities": {
+    "High": 0.06985879904163644,
+    "Low": 0.06135904502870413,
+    "Moderate": 0.8687821559296596
+  },
+  "forecastDays": 7,
+  "experimental": true,
+  "realWorldValidated": false
+}

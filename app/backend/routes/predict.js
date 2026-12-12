@@ -19,7 +19,6 @@ const Prediction = require('../models/Prediction');
 const DiseaseTreatmentMap = require('../models/DiseaseTreatmentMap');
 const { findProductsByIngredients } = require('./products');
 const { SEED_DATA } = require('../seeds/diseaseTreatmentMap');
-const { diagnosePoultryDropping } = require('../services/diseaseEngine');
 
 const isDbConnected = () => mongoose.connection && mongoose.connection.readyState === 1;
 
@@ -55,13 +54,119 @@ const upload = multer({
   }
 });
 
-// Python Launcher Finder
+// Configurable Python interpreter resolver (avoids hardcoded OS-specific paths)
 function getPythonCommand() {
-  const launcher = 'C:\\Users\\LENOVO\\AppData\\Local\\Programs\\Python\\Launcher\\py.exe';
-  if (fs.existsSync(launcher)) {
-    return launcher;
+  const configured = process.env.PYTHON_EXECUTABLE;
+  if (configured && configured.trim()) {
+    const trimmed = configured.trim();
+    if (path.isAbsolute(trimmed) || trimmed.includes('/') || trimmed.includes('\\')) {
+      const resolved = path.isAbsolute(trimmed)
+        ? trimmed
+        : path.resolve(__dirname, '..', '..', '..', trimmed);
+      if (fs.existsSync(resolved)) {
+        return resolved;
+      }
+    }
+    return trimmed;
   }
-  return 'python';
+
+  const repoRoot = path.resolve(__dirname, '..', '..', '..');
+  const candidates = process.platform === 'win32'
+    ? [
+        path.join(repoRoot, '.venv312', 'Scripts', 'python.exe'),
+        path.join(repoRoot, '.venv', 'Scripts', 'python.exe')
+      ]
+    : [
+        path.join(repoRoot, '.venv312', 'bin', 'python'),
+        path.join(repoRoot, '.venv', 'bin', 'python')
+      ];
+
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+
+  return process.platform === 'win32' ? 'python' : 'python3';
+}
+
+function parseInferenceOutput(rawOutput) {
+  const trimmed = String(rawOutput || '').trim();
+  if (!trimmed) return null;
+  const lines = trimmed.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    try {
+      return JSON.parse(lines[i]);
+    } catch (_) {}
+  }
+  return null;
+}
+
+function runPythonInference(pythonCmd, scriptPath, imageFilePath, timeoutMs) {
+  return new Promise((resolve) => {
+    let outputData = '';
+    let stderrData = '';
+    let isResolved = false;
+    let pythonProcess;
+
+    try {
+      pythonProcess = spawn(pythonCmd, [scriptPath, imageFilePath], {
+        env: { ...process.env, TF_CPP_MIN_LOG_LEVEL: '2' }
+      });
+    } catch (spawnErr) {
+      return resolve({
+        success: false,
+        identified: false,
+        error: 'PREDICTION_SERVICE_ERROR',
+        message: `Unable to start Python ML runtime: ${spawnErr.message}`
+      });
+    }
+
+    const timer = setTimeout(() => {
+      if (!isResolved) {
+        isResolved = true;
+        try { pythonProcess.kill(); } catch (_) {}
+        resolve({
+          success: false,
+          identified: false,
+          error: 'PREDICTION_SERVICE_ERROR',
+          message: 'Disease prediction service timed out while running CNN inference.'
+        });
+      }
+    }, timeoutMs);
+
+    pythonProcess.stdout.on('data', (data) => { outputData += data.toString(); });
+    pythonProcess.stderr.on('data', (data) => { stderrData += data.toString(); });
+    pythonProcess.on('error', (err) => {
+      if (!isResolved) {
+        isResolved = true;
+        clearTimeout(timer);
+        resolve({
+          success: false,
+          identified: false,
+          error: 'PREDICTION_SERVICE_ERROR',
+          message: `Failed to execute Python ML runtime: ${err.message}`
+        });
+      }
+    });
+    pythonProcess.on('close', (code) => {
+      if (!isResolved) {
+        isResolved = true;
+        clearTimeout(timer);
+        const parsed = parseInferenceOutput(outputData);
+        if (parsed) {
+          return resolve(parsed);
+        }
+        const detail = stderrData.trim() ? ` (${stderrData.trim().split(/\r?\n/).slice(-1)[0]})` : '';
+        resolve({
+          success: false,
+          identified: false,
+          error: 'PREDICTION_SERVICE_ERROR',
+          message: `Disease prediction service returned an invalid response (exit code ${code})${detail}.`
+        });
+      }
+    });
+  });
 }
 
 const inMemoryPredictions = [];
@@ -75,93 +180,49 @@ router.post('/disease', upload.single('image'), async (req, res) => {
       return res.status(400).json({ success: false, error: 'Please upload an image file.' });
     }
 
-    const imagePath = req.file.path || req.file.buffer;
     const farmId = req.body.farmId || null;
 
-    let result = null;
-
-    // In local non-Vercel environment, try Python ML pipeline if available
-    if (!process.env.VERCEL) {
-      try {
-        const pythonCmd = getPythonCommand();
-        const scriptPath = path.join(__dirname, '..', '..', '..', 'ml', 'pipelines', 'infer_disease.py');
-        if (fs.existsSync(scriptPath) && req.file.path) {
-          result = await new Promise((resolve) => {
-            let outputData = '';
-            let isResolved = false;
-            let pythonProcess;
-
-            try {
-              pythonProcess = spawn(pythonCmd, [scriptPath, req.file.path]);
-            } catch (_) {
-              return resolve(null);
-            }
-
-            // Timeout: if Python takes more than 12000ms, fall through to the JS engine
-            const timer = setTimeout(() => {
-              if (!isResolved) {
-                isResolved = true;
-                try { pythonProcess.kill(); } catch (_) {}
-                resolve(null);
-              }
-            }, 12000);
-
-            pythonProcess.stdout.on('data', (data) => { outputData += data.toString(); });
-            pythonProcess.stderr.on('data', () => {});
-            pythonProcess.on('error', () => {
-              if (!isResolved) {
-                isResolved = true;
-                clearTimeout(timer);
-                resolve(null);
-              }
-            });
-            pythonProcess.on('close', () => {
-              if (!isResolved) {
-                isResolved = true;
-                clearTimeout(timer);
-                try {
-                  if (outputData) resolve(JSON.parse(outputData.trim()));
-                  else resolve(null);
-                } catch (_) {
-                  resolve(null);
-                }
-              }
-            });
-          });
-        }
-      } catch (_) {
-        result = null;
-      }
-    }
-
-    // Fast, resilient in-memory disease engine for serverless/local environments
-    if (!result || !result.success || result.error) {
-      result = diagnosePoultryDropping(imagePath);
-    }
-
-    if (result.error && result.error === 'PREDICTION_ERROR') {
-      return res.json({
+    const scriptPath = path.join(__dirname, '..', '..', '..', 'ml', 'pipelines', 'infer_disease.py');
+    if (!fs.existsSync(scriptPath) || !req.file.path) {
+      return res.status(503).json({
         success: false,
         identified: false,
-        error: 'PREDICTION_ERROR',
-        message: result.message || 'Unable to process the image.'
+        error: 'PREDICTION_SERVICE_ERROR',
+        message: 'Disease prediction ML pipeline is unavailable.'
+      });
+    }
+
+    const pythonCmd = getPythonCommand();
+    const timeoutMs = Number(process.env.DISEASE_INFERENCE_TIMEOUT_MS) || 60000;
+    const result = await runPythonInference(pythonCmd, scriptPath, req.file.path, timeoutMs);
+
+    if (!result || result.success === false) {
+      const errorCode = result?.error || 'PREDICTION_SERVICE_ERROR';
+      const statusCode = errorCode === 'PREDICTION_ERROR' ? 400 : 503;
+      return res.status(statusCode).json({
+        success: false,
+        identified: false,
+        error: errorCode,
+        message: result?.message || 'Disease prediction service is currently unavailable.'
       });
     }
 
     // ─── Phase 15: Veterinary Treatment & Product Cross-link Enrichment ───
     const confidence = result.confidence || 0;
-    const defaultDisclaimer = 'This is AI-assisted guidance only. Always consult a qualified hatchery technician or veterinarian before treatment.';
+    const defaultDisclaimer = 'Preliminary AI screening result only, not a confirmed veterinary diagnosis. Veterinary confirmation is required before administering any medication or treatment.';
     const thresholds = require('../config/thresholds');
     const minConfidence = thresholds.diagnosisConfidenceThreshold !== undefined
       ? thresholds.diagnosisConfidenceThreshold
       : 0.70;
 
     if (confidence < minConfidence) {
-      result.prediction = 'unclear_result';
+      result.prediction = 'Unidentified';
+      result.identified = false;
       result.treatments = [];
       result.products = [];
+      result.supportiveCare = [];
       result.vetReferralRequired = false;
-      result.disclaimer = `Diagnostic confidence is below ${Math.round(minConfidence * 100)}%. Image features are inconclusive. No medications recommended. Please consult a qualified veterinarian.`;
+      result.disclaimer = `Diagnostic confidence is below ${Math.round(minConfidence * 100)}%. Image features are inconclusive (preliminary screening only, not a confirmed veterinary diagnosis). No medications recommended. Please consult a qualified veterinarian.`;
     } else {
       let treatmentDoc = null;
       try {
@@ -245,10 +306,7 @@ router.post('/disease', upload.single('image'), async (req, res) => {
   }
 });
 
-// @route   GET /api/history
-// @desc    Get disease & ML diagnostic history
-// @access  Public
-router.get('/history', async (req, res) => {
+async function getHistoryHandler(req, res) {
   try {
     const limit = parseInt(req.query.limit) || 20;
     const type = req.query.type;
@@ -276,9 +334,16 @@ router.get('/history', async (req, res) => {
   } catch (err) {
     return res.status(500).json({ error: 'Failed to fetch history' });
   }
-});
+}
+
+// @route   GET /api/predict/history (and /api/history via server.js)
+// @desc    Get disease & ML diagnostic history
+// @access  Public
+router.get('/history', getHistoryHandler);
 
 router.inMemoryPredictions = inMemoryPredictions;
 router.uploadsDir = uploadsDir;
+router.getPythonCommand = getPythonCommand;
+router.getHistoryHandler = getHistoryHandler;
 
 module.exports = router;

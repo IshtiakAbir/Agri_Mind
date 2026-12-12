@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 /**
  * =============================================================================
  * Module: Unified Batch Dashboard (Full Flock Operations Hub)
@@ -35,6 +36,8 @@ import GuidanceBox from './GuidanceBox';
 import BatchWizard from './BatchWizard';
 import BatchCloseModal from './BatchCloseModal';
 import PoultryBatchDashboard from './PoultryBatchDashboard';
+import MortalityRiskMeter from './MortalityRiskMeter';
+import OperatingDateControl from './OperatingDateControl';
 import ErrorBoundary from './ErrorBoundary';
 
 export default function BatchDashboard({ activeFarmId, setActiveFarmId }) {
@@ -44,6 +47,7 @@ export default function BatchDashboard({ activeFarmId, setActiveFarmId }) {
     activeBatch,
     dashboardData,
     loading,
+    operatingDate,
     selectBatch,
     refreshActiveBatch
   } = useContext(BatchContext);
@@ -51,6 +55,63 @@ export default function BatchDashboard({ activeFarmId, setActiveFarmId }) {
   const { language } = useContext(AuthContext);
   const [isWizardOpen, setIsWizardOpen] = useState(false);
   const [isCloseModalOpen, setIsCloseModalOpen] = useState(false);
+
+  const [railActive, setRailActive] = useState('batch-overview');
+
+  React.useEffect(() => {
+    const ids = [
+      'batch-overview',
+      'batch-risk',
+      'batch-daily',
+      'batch-calendar',
+      'batch-events',
+      'batch-finance',
+      'batch-guidance',
+      'batch-management'
+    ];
+
+    let frame = 0;
+
+    const updateActive = () => {
+      const sections = ids
+        .map(id => ({
+          id,
+          element: document.getElementById(id)
+        }))
+        .filter(x => x.element)
+        .map(x => ({
+          id: x.id,
+          top: x.element.getBoundingClientRect().top
+        }))
+        .sort((a,b) => a.top - b.top);
+
+      if (!sections.length) return;
+
+      const passed = sections.filter(x => x.top <= 140);
+
+      setRailActive(
+        passed.length
+          ? passed[passed.length - 1].id
+          : sections[0].id
+      );
+    };
+
+    const onScroll = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(updateActive);
+    };
+
+    window.addEventListener('scroll', onScroll, true);
+    window.addEventListener('resize', onScroll);
+    updateActive();
+
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('resize', onScroll);
+    };
+  }, [activeBatchId, loading]);
+
 
   // If no batches exist for farmer
   if (!loading && batches.length === 0) {
@@ -99,13 +160,12 @@ export default function BatchDashboard({ activeFarmId, setActiveFarmId }) {
   const stage = dashboardData?.stage || {};
   const tasksDue = dashboardData?.tasksDue || [];
   const alerts = dashboardData?.alerts || [];
-  const profitProgress = dashboardData?.profitProgress || [];
   const latestForecast = (currentBatch?.latestForecast?.predictedProfit != null && currentBatch?.latestForecast?.projectedTotalCost != null)
     ? currentBatch.latestForecast
     : computeClientProfitForecast(currentBatch);
 
   return (
-    <div className="space-y-6 animate-fadeIn pb-12">
+    <div className="batch-ui-v2 min-w-0 space-y-6 animate-fadeIn pb-12">
       {/* ─── Header & Top Control Bar ─── */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 p-4 rounded-2xl bg-slate-900/80 border border-slate-800">
         <div className="flex items-center gap-3">
@@ -124,7 +184,7 @@ export default function BatchDashboard({ activeFarmId, setActiveFarmId }) {
               >
                 {batches.map((b) => (
                   <option key={b._id} value={b._id}>
-                    {b.batchName} ({b.chickenType} • Day {b.currentAge ?? b.currentAgeDays ?? 0} • {b.status})
+                    {b.batchName} ({b.chickenType} • Day {b._id === currentBatch?._id ? (currentBatch.currentAge ?? b.currentAge ?? 0) : (b.currentAge ?? b.currentAgeDays ?? 0)} • {b.status})
                   </option>
                 ))}
               </select>
@@ -141,16 +201,8 @@ export default function BatchDashboard({ activeFarmId, setActiveFarmId }) {
           >
             <RefreshCw className="w-4 h-4 text-emerald-400" />
           </button>
-          
-          {currentBatch?.status === 'Active' && (
-            <button
-              onClick={() => setIsCloseModalOpen(true)}
-              className="px-3.5 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-300 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <Archive className="w-3.5 h-3.5" />
-              Close Batch
-            </button>
-          )}
+
+
 
           <button
             onClick={() => setIsWizardOpen(true)}
@@ -162,6 +214,243 @@ export default function BatchDashboard({ activeFarmId, setActiveFarmId }) {
         </div>
       </div>
 
+      {/* ─── Manual Farm Operating Date Control ─── */}
+      <OperatingDateControl batch={currentBatch} />
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-widest text-emerald-400">
+            Farm workspace
+          </p>
+          <h2 className="mt-1 text-2xl font-bold text-slate-100 sm:text-3xl">
+            Batch Operations
+          </h2>
+          <p className="mt-1 text-sm text-slate-400">
+            Monitor flock health, daily operations and financial performance.
+          </p>
+        </div>
+        <span className="text-xs text-slate-500">
+          {currentBatch?.batchName || 'Flock Batch'}
+        </span>
+      </div>
+
+
+      <style>{`
+        .batch-floating-rail-v5 {
+          position: fixed;
+          left: 14px;
+          top: 50%;
+          transform: translateY(-50%);
+          width: 58px;
+          padding: 6px;
+          background: #0f172a;
+          border: 1px solid #334155;
+          border-radius: 18px;
+          box-shadow: 0 12px 32px rgba(0,0,0,.35);
+          z-index: 45;
+        }
+
+        .batch-floating-nav {
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          gap: 5px;
+        }
+
+        .batch-floating-button {
+          position: relative;
+          display: flex;
+          justify-content: center;
+          align-items: center;
+          width: 44px;
+          height: 44px;
+          border-radius: 12px;
+          border: 1px solid transparent;
+          color: #94a3b8;
+          cursor: pointer;
+          transition: background 180ms, color 180ms;
+        }
+
+        .batch-floating-button:hover,
+        .batch-floating-button:focus-visible {
+          background: rgba(16,185,129,.12);
+          color: #34d399;
+          border-color: rgba(16,185,129,.3);
+        }
+
+        .batch-floating-button[aria-current="location"] {
+          background: #064e3b;
+          color: #6ee7b7;
+          border-color: #047857;
+        }
+
+        .batch-floating-tooltip {
+          position: absolute;
+          left: calc(100% + 14px);
+          top: 50%;
+          transform: translate(6px,-50%);
+          background: #172334;
+          color: #f1f5f9;
+          border: 1px solid #334155;
+          padding: 9px 14px;
+          border-radius: 10px;
+          font-size: 12px;
+          font-weight: 600;
+          white-space: nowrap;
+          opacity: 0;
+          visibility: hidden;
+          pointer-events: none;
+          transition: all 160ms ease;
+          box-shadow: 0 8px 20px rgba(0,0,0,.35);
+        }
+
+        .batch-floating-button:hover .batch-floating-tooltip,
+        .batch-floating-button:focus-visible .batch-floating-tooltip {
+          opacity: 1;
+          visibility: visible;
+          transform: translate(0,-50%);
+        }
+
+        @media (min-width: 768px) {
+          .batch-ui-v2 {
+            margin-left: 76px;
+            min-width: 0;
+          }
+        }
+
+        @media (max-height: 560px) {
+          .batch-floating-button {
+            height: 32px;
+          }
+
+          .batch-floating-nav {
+            gap: 2px;
+          }
+        }
+
+        @media (max-width: 767px) {
+          .batch-floating-rail-v5 {
+            top: auto;
+            bottom: 12px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: max-content;
+            max-width: calc(100vw - 20px);
+          }
+
+          .batch-floating-nav {
+            flex-direction: row;
+            gap: 2px;
+          }
+
+          .batch-floating-button {
+            width: 34px;
+            height: 38px;
+          }
+
+          .batch-floating-tooltip {
+            display: none;
+          }
+
+          .batch-ui-v2 {
+            padding-bottom: 100px;
+          }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+          .batch-floating-button,
+          .batch-floating-tooltip {
+            transition: none;
+          }
+        }
+
+        @media (min-width: 768px) {
+          .batch-permanent-rail-v6 {
+            position: fixed !important;
+            left: 16px !important;
+            top: 100px !important;
+            bottom: auto !important;
+            transform: none !important;
+            width: 64px;
+            padding: 8px 6px;
+            border-radius: 16px;
+            z-index: 50;
+            background: #101827;
+            border: 1px solid #28374b;
+          }
+
+          .batch-permanent-rail-v6 .batch-floating-nav {
+            gap: 8px;
+          }
+
+          .batch-permanent-rail-v6 .batch-floating-button {
+            width: 46px;
+            height: clamp(28px, 6.2vh, 46px);
+          }
+
+          .batch-ui-v2 {
+            margin-left: 80px;
+          }
+        }
+
+        @media (max-height: 650px) and (min-width: 768px) {
+          .batch-permanent-rail-v6 {
+            top: 70px !important;
+          }
+
+          .batch-permanent-rail-v6 .batch-floating-nav {
+            gap: 2px;
+          }
+
+          .batch-permanent-rail-v6 .batch-floating-button {
+            height: 32px;
+          }
+        }
+
+`}</style>
+
+      {createPortal(
+<aside className="batch-floating-rail-v5 batch-permanent-rail-v6">
+        <nav aria-label="Batch sections"
+          className="batch-floating-nav">
+
+          {[
+            ['batch-overview', 'Overview', Layers],
+            ['batch-risk', 'AI Risk Assessment', ShieldCheck],
+            ['batch-daily', 'Daily Operations', Activity],
+            ['batch-calendar', 'Calendar', Calendar],
+            ['batch-events', 'Upcoming Events', Clock],
+            ['batch-finance', 'Finance', TrendingUp],
+            ['batch-guidance', 'Guidance', Info],
+            ['batch-management', 'Management', Archive]
+          ].map(([id, label, Icon]) => (
+            <button
+              key={id}
+              type="button"
+              aria-label={label}
+              aria-current={railActive === id ? 'location' : undefined}
+              className="batch-floating-button"
+              onClick={() => {
+                setRailActive(id);
+                document.getElementById(id)?.scrollIntoView({
+                  behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+                  block: 'start'
+                });
+              }}
+            >
+              <Icon className="w-5 h-5" />
+              <span className="batch-floating-tooltip"
+                aria-hidden="true">
+                {label}
+              </span>
+            </button>
+          ))}
+        </nav>
+      </aside>,
+ document.body
+)}
+
+
+
       {/* ─── Real-time Status Banner ─── */}
       <ErrorBoundary fallbackTitle="Status Banner Unavailable">
         <StatusBanner
@@ -172,6 +461,76 @@ export default function BatchDashboard({ activeFarmId, setActiveFarmId }) {
       </ErrorBoundary>
 
       {/* ─── Core Calendar-Driven Daily Check-in & Predictive Reminders System ─── */}
+
+      <section id="batch-overview" className="scroll-mt-24 space-y-3">
+        <div>
+          <h3 className="text-base font-bold text-slate-100">Flock Overview</h3>
+          <p className="text-xs text-slate-400">Current recorded batch statistics</p>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {[
+            {
+              label: 'Live Birds',
+              value: metrics.liveBirds ?? (
+                currentBatch?.initialChickens != null &&
+                currentBatch?.cumulativeMortality != null
+                  ? Math.max(0, currentBatch.initialChickens - currentBatch.cumulativeMortality)
+                  : null
+              ),
+              Icon: Bird,
+              color: 'text-emerald-400'
+            },
+            {
+              label: 'Initial Flock',
+              value: currentBatch?.initialChickens,
+              Icon: Layers,
+              color: 'text-sky-400'
+            },
+            {
+              label: 'Recorded Mortality',
+              value: currentBatch?.cumulativeMortality,
+              Icon: Activity,
+              color: 'text-amber-400'
+            },
+            {
+              label: 'Recorded Feed (kg)',
+              value: currentBatch?.cumulativeFeedKg,
+              Icon: TrendingUp,
+              color: 'text-teal-400'
+            }
+          ].map(({label, value, Icon, color}) => (
+            <div key={label}
+              className="min-w-0 rounded-2xl border border-slate-800 bg-slate-900 p-4 sm:p-5">
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-slate-400">{label}</span>
+                <Icon className={`h-5 w-5 shrink-0 ${color}`} />
+              </div>
+              <p className={`break-words text-xl font-bold sm:text-2xl ${color}`}>
+                {value == null ? 'Not recorded' : Number(value).toLocaleString()}
+              </p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section id="batch-risk" className="min-w-0 scroll-mt-24">
+        <ErrorBoundary fallbackTitle="Mortality Risk Meter Unavailable">
+        <MortalityRiskMeter
+          batch={currentBatch}
+          dashboardData={dashboardData}
+          weather={weather}
+        />
+      </ErrorBoundary>
+      </section>
+
+      <div className="space-y-1">
+        <h3 className="text-lg font-bold text-slate-100">Daily Farm Operations</h3>
+        <p className="text-xs text-slate-400">
+          Track daily consumption, flock records and scheduled activities.
+        </p>
+      </div>
+
       <ErrorBoundary fallbackTitle="Flock Calendar & Check-in System Unavailable">
         <PoultryBatchDashboard
           batch={currentBatch}
@@ -181,7 +540,7 @@ export default function BatchDashboard({ activeFarmId, setActiveFarmId }) {
       </ErrorBoundary>
 
       {/* ─── Environmental Telemetry & Rolling Profit Forecast ─── */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 pt-2">
+      <div id="batch-finance" className="grid min-w-0 scroll-mt-24 grid-cols-1 gap-4 lg:grid-cols-3">
         <div className="lg:col-span-2">
           <ErrorBoundary fallbackTitle="Flock Environment Card Unavailable">
             <AgeEnvironmentCard
@@ -267,117 +626,14 @@ export default function BatchDashboard({ activeFarmId, setActiveFarmId }) {
         </ErrorBoundary>
       </div>
 
-      {/* ─── Everyday Profit Prediction Progress ─── */}
-      <ErrorBoundary fallbackTitle="Profit Progress Unavailable">
-        <div className="p-5 sm:p-6 rounded-3xl bg-slate-900 border border-slate-800 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400">
-                <Activity className="w-4 h-4" />
-              </div>
-              <div>
-                <h4 className="font-bold text-sm text-slate-100">
-                  Everyday Profit Prediction Progress
-                </h4>
-                <p className="text-[11px] text-slate-400">
-                  Tracks how daily mortality, feed costs, medicine costs, and flock purchase investment shift your predicted profit each day.
-                </p>
-              </div>
-            </div>
-            <span className="text-[11px] font-mono text-slate-400 bg-slate-950 border border-slate-800 px-3 py-1 rounded-xl self-start sm:self-center">
-              {profitProgress.length} {profitProgress.length === 1 ? 'entry' : 'entries'}
-            </span>
-          </div>
+      {/* ─── Experimental 7-Day AI Mortality Risk Meter ─── */}
 
-          {profitProgress.length > 0 ? (
-            <div className="space-y-4">
-              {/* Visual Day-by-Day Bar Progress */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-7 gap-2.5">
-                {profitProgress.slice(-14).map((entry, idx, arr) => {
-                  const prevProfit = idx > 0 ? arr[idx - 1].predictedProfit : entry.predictedProfit;
-                  const delta = entry.predictedProfit - prevProfit;
-                  const maxAbs = Math.max(1, ...arr.map(e => Math.abs(e.predictedProfit || 0)));
-                  const barPct = Math.max(12, Math.min(100, Math.round((Math.abs(entry.predictedProfit || 0) / maxAbs) * 100)));
 
-                  return (
-                    <div
-                      key={`${entry.logDay}-${idx}`}
-                      className="p-3 rounded-2xl bg-slate-950/80 border border-slate-800 flex flex-col justify-between space-y-2"
-                    >
-                      <div className="flex items-center justify-between text-[10px]">
-                        <span className="font-bold text-indigo-300">Day {entry.ageOnDay ?? 0}</span>
-                        <span className="text-slate-500 font-mono">{entry.logDay?.slice(5)}</span>
-                      </div>
 
-                      <div className="h-12 flex items-end">
-                        <div
-                          className={`w-full rounded-lg transition-all ${entry.predictedProfit >= 0 ? 'bg-gradient-to-t from-emerald-600/80 to-emerald-400/90' : 'bg-gradient-to-t from-rose-600/80 to-rose-400/90'}`}
-                          style={{ height: `${barPct}%` }}
-                        />
-                      </div>
-
-                      <div>
-                        <div className={`text-xs font-extrabold ${entry.predictedProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                          ৳{Math.round(entry.predictedProfit || 0).toLocaleString()}
-                        </div>
-                        <div className="text-[9px] text-slate-400 mt-0.5">
-                          {entry.isBaseline ? (
-                            <span>Initial baseline</span>
-                          ) : (
-                            <span className={delta >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
-                              {delta >= 0 ? '+' : ''}৳{Math.round(delta).toLocaleString()} vs prev
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Compact Daily Breakdown Table */}
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-[11px] border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-800 text-slate-400 uppercase text-[10px]">
-                      <th className="py-2 pr-3">Date / Age</th>
-                      <th className="py-2 px-3">Day Feed</th>
-                      <th className="py-2 px-3">Day Medicine</th>
-                      <th className="py-2 px-3">Mortality</th>
-                      <th className="py-2 px-3">Total Spent</th>
-                      <th className="py-2 pl-3 text-right">Predicted Profit</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {[...profitProgress].reverse().slice(0, 10).map((row, idx) => (
-                      <tr key={`${row.logDay}-row-${idx}`} className="border-b border-slate-800/50 text-slate-300">
-                        <td className="py-2 pr-3 font-mono">
-                          <span className="text-slate-200 font-semibold">{row.logDay}</span>{' '}
-                          <span className="text-indigo-400">(Day {row.ageOnDay ?? 0})</span>
-                        </td>
-                        <td className="py-2 px-3">৳{Math.round(row.dayFeedCost || 0).toLocaleString()}</td>
-                        <td className="py-2 px-3">৳{Math.round(row.dayMedicineCost || 0).toLocaleString()}</td>
-                        <td className="py-2 px-3">{row.dayMortality || 0} ({row.mortalityRatePct ?? 0}%)</td>
-                        <td className="py-2 px-3">৳{Math.round(row.totalSpentToDate || 0).toLocaleString()}</td>
-                        <td className={`py-2 pl-3 text-right font-bold ${(row.predictedProfit || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                          ৳{Math.round(row.predictedProfit || 0).toLocaleString()}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          ) : (
-            <p className="text-xs text-slate-400">
-              Submit your daily check-in above to track day-by-day profit prediction progress.
-            </p>
-          )}
-        </div>
-      </ErrorBoundary>
 
       {/* ─── Lifecycle Guidance Advice ─── */}
       <div>
+        <div id="batch-guidance" className="scroll-mt-24" />
         <ErrorBoundary fallbackTitle="Lifecycle Guidance Unavailable">
           <GuidanceBox
             stage={stage}
@@ -395,7 +651,29 @@ export default function BatchDashboard({ activeFarmId, setActiveFarmId }) {
         onBatchCreated={() => refreshActiveBatch()}
       />
 
-      <BatchCloseModal
+
+      <section id="batch-management"
+        className="scroll-mt-24 rounded-2xl border border-slate-800 bg-slate-900 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h3 className="text-base font-bold text-slate-100">Batch Management</h3>
+            <p className="mt-1 text-xs text-slate-400">
+              Manage the final stage of this flock lifecycle.
+            </p>
+          </div>
+          {currentBatch?.status === 'Active' && (
+            <button
+              onClick={() => setIsCloseModalOpen(true)}
+              className="px-3.5 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-300 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Archive className="w-3.5 h-3.5" />
+              Close Batch
+            </button>
+          )}
+        </div>
+      </section>
+
+<BatchCloseModal
         batch={currentBatch}
         isOpen={isCloseModalOpen}
         onClose={() => setIsCloseModalOpen(false)}

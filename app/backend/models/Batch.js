@@ -252,6 +252,46 @@ const BatchSchema = new mongoose.Schema(
       default: () => ({}),
     },
 
+    // ── Experimental Mortality Risk Supplementary Profile & Cache ─────────────
+    mortalityProfile: {
+      type: new mongoose.Schema(
+        {
+          breed:                        { type: String, enum: ['Cobb 500', 'Ross 308', null], default: null },
+          stocking_density:             { type: Number, default: null, min: 0 },
+          ventilation_status:           { type: String, enum: ['Good', 'Moderate', 'Poor', null], default: null },
+          biosecurity_score:            { type: Number, default: null, min: 0, max: 10 },
+          symptomatic_birds_sample_pct: { type: Number, default: null, min: 0, max: 100 },
+          vaccination_status:           { type: String, enum: ['Complete', 'Not started', 'Partial', null], default: null },
+          indoor_temperature_c:         { type: Number, default: null },
+          indoor_humidity_pct:          { type: Number, default: null, min: 0, max: 100 },
+          mean_temperature_3days_c:     { type: Number, default: null },
+          average_weight_g:             { type: Number, default: null, min: 0 },
+          feed_intake_per_bird_g:       { type: Number, default: null, min: 0 },
+          water_intake_per_bird_ml:     { type: Number, default: null, min: 0 },
+          feed_change_3days_pct:        { type: Number, default: null },
+          updatedAt:                    { type: Date,   default: null },
+        },
+        { _id: false }
+      ),
+      default: () => ({}),
+    },
+
+    latestMortalityRisk: {
+      type: new mongoose.Schema(
+        {
+          status:              { type: String, default: null },
+          riskLevel:           { type: String, default: null },
+          classProbabilities:  { type: mongoose.Schema.Types.Mixed, default: null },
+          forecastDays:        { type: Number, default: 3 },
+          modelSource:         { type: String, default: null },
+          assessmentTimestamp: { type: Date,   default: null },
+          isStale:             { type: Boolean, default: true },
+        },
+        { _id: false }
+      ),
+      default: () => ({}),
+    },
+
     // ── Onboarding ────────────────────────────────────────────────────────────
     /**
      * Template keys of vaccines the hatchery already administered before

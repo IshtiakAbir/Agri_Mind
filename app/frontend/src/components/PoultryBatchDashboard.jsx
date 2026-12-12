@@ -69,7 +69,7 @@ function getFlockAgeForDate(targetDateStr, placementDateStr, initialAgeDays = 0)
   try {
     const [ty, tm, td] = targetDateStr.split('-').map(Number);
     const [py, pm, pd] = placementDateStr.split('-').map(Number);
-    
+
     // Normalize to UTC midnight to avoid time-zone off-by-one errors
     const targetUtc = Date.UTC(ty, tm - 1, td);
     const placementUtc = Date.UTC(py, pm - 1, pd);
@@ -134,8 +134,8 @@ export default function PoultryBatchDashboard({
   dashboardData = null,
   onRefresh = null
 }) {
-  const { submitDailyLog, updateBatchTask } = useContext(BatchContext) || {};
-  const todayStr = getTodayYMD();
+  const { submitDailyLog, updateBatchTask, operatingDate } = useContext(BatchContext) || {};
+  const todayStr = operatingDate || getTodayYMD();
 
   // ─── 1. Batch Identity & Date Configuration ──────────────────────────────────
   const initialPlacementDate = useMemo(() => {
@@ -149,7 +149,23 @@ export default function PoultryBatchDashboard({
   const [initialAge, setInitialAge] = useState(() => Number(batch?.initialAverageAgeDays ?? 0));
   const [referenceDate, setReferenceDate] = useState(todayStr);
   const [selectedDateStr, setSelectedDateStr] = useState(todayStr);
+  const [showAllEvents, setShowAllEvents] = useState(false);
   const isManualRefDateRef = useRef(false);
+
+  // Sync calendar reference & selected date with centralized Farm Operating Date
+  useEffect(() => {
+    if (operatingDate && /^\d{4}-\d{2}-\d{2}$/.test(operatingDate)) {
+      isManualRefDateRef.current = operatingDate !== getTodayYMD();
+      setReferenceDate(operatingDate);
+      setSelectedDateStr(operatingDate);
+      const [oy, om] = operatingDate.split('-').map(Number);
+      setCurrentMonth({ year: oy, month: om - 1 });
+    }
+  }, [operatingDate]);
+
+  useEffect(() => {
+    setShowAllEvents(false);
+  }, [batch?._id]);
 
   const [currentMonth, setCurrentMonth] = useState(() => {
     const [y, m] = todayStr.split('-').map(Number);
@@ -491,6 +507,18 @@ export default function PoultryBatchDashboard({
     });
   }, [dashboardData?.tasksDue, taskTemplates, startDate, initialAge]);
 
+  // Sort upcoming events chronologically and recalculate relative to operatingDate
+  const upcomingEvents = useMemo(() => {
+    const refYmd = operatingDate || referenceDate || todayStr;
+    return [...scheduledTasks]
+      .filter((t) => t.status !== 'Completed' && t.date >= refYmd)
+      .sort((a, b) => String(a.date).localeCompare(String(b.date)) || (a.flockAge - b.flockAge));
+  }, [scheduledTasks, operatingDate, referenceDate, todayStr]);
+
+  const visibleUpcomingEvents = useMemo(() => {
+    return showAllEvents ? upcomingEvents : upcomingEvents.slice(0, 3);
+  }, [upcomingEvents, showAllEvents]);
+
   // Reminders relevant to the active check-in (overdue, due on selected date, or next upcoming)
   const checkInReminders = useMemo(() => {
     const pendingOrOverdue = scheduledTasks.filter(t => t.status !== 'Completed');
@@ -612,7 +640,7 @@ export default function PoultryBatchDashboard({
 
         <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center relative z-10">
           {/* Left Column: Batch Identity & Placement Date Configuration */}
-          <div className="md:col-span-7 space-y-3.5">
+          <div className="min-w-0 md:col-span-7 space-y-3">
             <div className="flex flex-wrap items-center gap-2.5">
               <span className="px-3 py-1 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-500 text-white font-mono font-extrabold text-xs shadow-md tracking-wider">
                 {batchInfo.batchNumber}
@@ -682,7 +710,7 @@ export default function PoultryBatchDashboard({
 
           {/* Right Column: Prominent Dynamic Flock Age Widget */}
           <div className="md:col-span-5 flex justify-start md:justify-end">
-            <div className="w-full sm:w-auto min-w-[280px] bg-gradient-to-br from-indigo-950/60 via-slate-900 to-emerald-950/40 border-2 border-indigo-500/50 rounded-2xl p-5 shadow-2xl relative">
+            <div className="w-full sm:w-auto min-w-0 bg-gradient-to-br from-indigo-950/60 via-slate-900 to-emerald-950/40 border-2 border-indigo-500/50 rounded-2xl p-5 shadow-2xl relative">
               <div className="flex items-center justify-between gap-4 mb-2">
                 <span className="text-[11px] uppercase tracking-wider font-extrabold text-indigo-400 flex items-center gap-1.5">
                   <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
@@ -751,9 +779,10 @@ export default function PoultryBatchDashboard({
       </div>
 
       {/* ─── 2. Main Content Split View (Calendar Grid + Daily Check-in & Tasks) ─── */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-12 items-start">
         {/* ─── Left Area: Large Interactive Calendar (lg:col-span-7) ─── */}
-        <div className="lg:col-span-7 xl:col-span-7 bg-slate-900 border border-slate-800 rounded-3xl p-5 sm:p-6 shadow-xl space-y-5">
+        <div className="min-w-0 lg:col-span-5 space-y-4">
+<div id="batch-calendar" className="min-w-0 scroll-mt-24 bg-slate-900 border border-slate-800 rounded-3xl p-5 sm:p-6 shadow-xl space-y-5">
           {/* Month Header & Controls */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-800">
             <div>
@@ -839,7 +868,7 @@ export default function PoultryBatchDashboard({
                   key={`${cell.dateStr}-${idx}`}
                   onClick={() => setSelectedDateStr(cell.dateStr)}
                   disabled={cell.isPadding}
-                  className={`min-h-[82px] sm:min-h-[96px] p-2 rounded-xl text-left flex flex-col justify-between transition-all relative cursor-pointer ${
+                  className={`min-h-[60px] sm:min-h-[76px] min-w-0 p-1 sm:p-2 rounded-xl text-left flex flex-col justify-between transition-all relative cursor-pointer ${
                     cell.isPadding
                       ? 'opacity-20 bg-transparent border border-transparent cursor-not-allowed'
                       : isSelected
@@ -901,7 +930,7 @@ export default function PoultryBatchDashboard({
                               ? 'text-emerald-400'
                               : 'text-indigo-200'
                           }`}>
-                            Flock Age: Day {ageInfo.age}
+                            Day {ageInfo.age}
                           </span>
                         </div>
                       ) : (
@@ -940,9 +969,97 @@ export default function PoultryBatchDashboard({
           </div>
         </div>
 
-        {/* ─── Right Column: Stacked Cards for Daily Check-in & Upcoming Reminders (lg:col-span-5) ─── */}
-        <div className="lg:col-span-5 xl:col-span-5 space-y-6">
-          {/* Card 1: Daily Check-in Panel */}
+
+{/* Card 2: Upcoming Predictive Reminders */}
+          <div id="batch-events" className="min-w-0 scroll-mt-24 bg-slate-900 border border-slate-800 rounded-3xl p-5 sm:p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+              <div className="flex items-center gap-2">
+                <Bell className="w-4 h-4 text-indigo-400" />
+                <h3 className="text-sm font-bold text-slate-100">
+                  Upcoming Predictive Reminders
+                </h3>
+              </div>
+              <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-950 border border-slate-800 text-slate-400 font-mono">
+                {upcomingEvents.length} Scheduled
+              </span>
+            </div>
+
+            {/* Vertical Timeline */}
+            <div className="space-y-3 transition-all duration-300">
+              {visibleUpcomingEvents.length === 0 ? (
+                <p className="text-xs text-slate-400 py-3 text-center">
+                  No upcoming events from {operatingDate || referenceDate}.
+                </p>
+              ) : (
+                visibleUpcomingEvents.map((task) => {
+                  const IconComponent = task.icon || Activity;
+                  const isSelectedTaskDate = task.date === selectedDateStr;
+
+                  return (
+                    <div
+                      key={task.id}
+                      onClick={() => setSelectedDateStr(task.date)}
+                      className={`p-3 rounded-2xl border transition-all cursor-pointer flex items-start gap-3 ${
+                        isSelectedTaskDate
+                          ? 'bg-slate-950 border-indigo-500/80 shadow-md ring-1 ring-indigo-500/20'
+                          : 'bg-slate-950/60 border-slate-800/80 hover:border-slate-700 hover:bg-slate-800/40'
+                      }`}
+                    >
+                      <div className="w-8 h-8 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400 shrink-0 mt-0.5">
+                        <IconComponent className="w-4 h-4" />
+                      </div>
+
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-2">
+                          <h4 className="text-xs font-bold text-slate-100 truncate">
+                            {task.title}
+                          </h4>
+                          <span className={`text-[9px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wider shrink-0 ${
+                            task.badgeColor === 'rose'
+                              ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
+                              : task.badgeColor === 'amber'
+                              ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                              : task.badgeColor === 'blue'
+                              ? 'bg-blue-500/20 text-blue-300 border border-blue-500/30'
+                              : 'bg-slate-800 text-slate-300 border border-slate-700'
+                          }`}>
+                            {task.badge}
+                          </span>
+                        </div>
+
+                        <p className="text-[10px] text-slate-400 mt-0.5 line-clamp-1">
+                          {task.notes}
+                        </p>
+
+                        <div className="flex items-center gap-2 mt-1.5 text-[10px] text-slate-500 font-mono">
+                          <span className="text-slate-300 font-semibold">{task.date}</span>
+                          <span>•</span>
+                          <span className="text-indigo-400 font-bold">Flock Age: Day {task.flockAge}</span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {upcomingEvents.length > 3 && (
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowAllEvents((prev) => !prev)}
+                  className="w-full py-2 px-3 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-indigo-300 text-xs font-semibold transition-colors cursor-pointer"
+                >
+                  {showAllEvents ? 'See Less' : `See More (${upcomingEvents.length - 3} more)`}
+                </button>
+              </div>
+            )}
+          </div>
+</div>
+{/* ─── Right Column: Stacked Cards for Daily Check-in & Upcoming Reminders (lg:col-span-5) ─── */}
+        <div className="min-w-0 lg:col-span-7 space-y-4">
+          <div id="batch-daily" className="scroll-mt-24" />
+{/* Card 1: Daily Check-in Panel */}
           <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 sm:p-6 shadow-xl space-y-5">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <div>
@@ -998,7 +1115,7 @@ export default function PoultryBatchDashboard({
 
             <form onSubmit={handleSaveCheckIn} className="space-y-4">
               {/* Telemetry & Daily Cost Inputs Grid */}
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">
                     Mortality (Birds)
@@ -1225,73 +1342,7 @@ export default function PoultryBatchDashboard({
             </form>
           </div>
 
-          {/* Card 2: Upcoming Predictive Reminders */}
-          <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 sm:p-6 shadow-xl space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-              <div className="flex items-center gap-2">
-                <Bell className="w-4 h-4 text-indigo-400" />
-                <h3 className="text-sm font-bold text-slate-100">
-                  Upcoming Predictive Reminders
-                </h3>
-              </div>
-              <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-950 border border-slate-800 text-slate-400 font-mono">
-                {scheduledTasks.length} Scheduled
-              </span>
-            </div>
 
-            {/* Vertical Timeline */}
-            <div className="space-y-3">
-              {scheduledTasks.map((task) => {
-                const IconComponent = task.icon || Activity;
-                const isSelectedTaskDate = task.date === selectedDateStr;
-
-                return (
-                  <div
-                    key={task.id}
-                    onClick={() => setSelectedDateStr(task.date)}
-                    className={`p-3 rounded-2xl border transition-all cursor-pointer flex items-start gap-3 ${
-                      isSelectedTaskDate
-                        ? 'bg-slate-950 border-indigo-500/80 shadow-md ring-1 ring-indigo-500/20'
-                        : 'bg-slate-950/60 border-slate-800/80 hover:border-slate-700 hover:bg-slate-800/40'
-                    }`}
-                  >
-                    <div className="w-8 h-8 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400 shrink-0 mt-0.5">
-                      <IconComponent className="w-4 h-4" />
-                    </div>
-
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between gap-2">
-                        <h4 className="text-xs font-bold text-slate-100 truncate">
-                          {task.title}
-                        </h4>
-                        <span className={`text-[9px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wider shrink-0 ${
-                          task.badgeColor === 'rose'
-                            ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
-                            : task.badgeColor === 'amber'
-                            ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
-                            : task.badgeColor === 'blue'
-                            ? 'bg-blue-500/20 text-blue-300 border border-blue-500/30'
-                            : 'bg-slate-800 text-slate-300 border border-slate-700'
-                        }`}>
-                          {task.badge}
-                        </span>
-                      </div>
-
-                      <p className="text-[10px] text-slate-400 mt-0.5 line-clamp-1">
-                        {task.notes}
-                      </p>
-
-                      <div className="flex items-center gap-2 mt-1.5 text-[10px] text-slate-500 font-mono">
-                        <span className="text-slate-300 font-semibold">{task.date}</span>
-                        <span>•</span>
-                        <span className="text-indigo-400 font-bold">Flock Age: Day {task.flockAge}</span>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
         </div>
       </div>
     </div>

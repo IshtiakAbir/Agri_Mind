@@ -1,0 +1,15 @@
+{
+  "chicken_age_days": 8,
+  "chicken_type": "Sonali",
+  "flock_size": 3403,
+  "temperature_c": 29.13,
+  "humidity_percent": 79.51,
+  "mean_temperature_3days_c": 28.84,
+  "feed_intake_per_bird_g": 20.14,
+  "water_intake_per_bird_ml": 47.91,
+  "mortality_last_24h": 5,
+  "mortality_recent_3days_count": 16,
+  "mortality_last_7_days": 33,
+  "disease_symptoms": 1,
+  "average_weight_g": 109.63
+}

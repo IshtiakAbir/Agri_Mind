@@ -38,6 +38,12 @@ jest.mock('../../models/DailyLog');
 jest.mock('../../models/Task');
 jest.mock('../../models/Alert');
 
+jest.mock('../../services/weatherService', () => ({
+  ...jest.requireActual('../../services/weatherService'),
+  getWeatherForCity: jest.fn().mockResolvedValue(null),
+}));
+
+
 const Farm = require('../../models/Farm');
 const Batch = require('../../models/Batch');
 const DailyLog = require('../../models/DailyLog');

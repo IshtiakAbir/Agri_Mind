@@ -1,0 +1,109 @@
+{
+  "algorithm": "Random Forest",
+  "version": "Original",
+  "python_version": "3.13.18",
+  "dependencies": {
+    "numpy": "2.4.6",
+    "pandas": "2.2.3",
+    "scikit-learn": "1.6.1",
+    "xgboost": "3.4.1",
+    "lightgbm": "4.6.0",
+    "joblib": "1.6.0"
+  },
+  "dataset_sha256": "f99c355c5f3fe4434909d5945aaf52cb4e7e88c97ed9122402c50c123682c74b",
+  "model_sha256": "16f6b4020f7092d80417b8485dedcd894968f11222ac7d271a5aef8a3a0c9515",
+  "dataset_records": 50000,
+  "split_counts": {
+    "train": 35000,
+    "test": 7600,
+    "validation": 7400
+  },
+  "dataset_version": "V2_observable_proxies",
+  "synthetic_only": true,
+  "real_world_validated": false,
+  "forecast_days": 3,
+  "risk_thresholds_pct": {
+    "low_upper_exclusive": 0.3,
+    "high_lower_inclusive": 1.0
+  },
+  "classes": [
+    "High",
+    "Low",
+    "Moderate"
+  ],
+  "raw_features": [
+    "chicken_age_days",
+    "breed",
+    "flock_size",
+    "temperature_c",
+    "humidity_percent",
+    "feed_intake_per_bird_g",
+    "water_intake_per_bird_ml",
+    "average_weight_g",
+    "mortality_last_24h",
+    "mortality_last_7_days",
+    "stocking_density",
+    "vaccination_status",
+    "ventilation_status",
+    "disease_symptoms",
+    "biosecurity_score",
+    "symptomatic_birds_sample_pct",
+    "mean_temperature_3days_c",
+    "feed_change_3days_pct",
+    "mortality_recent_3days_count"
+  ],
+  "feature_columns": [
+    "chicken_age_days",
+    "breed",
+    "flock_size",
+    "temperature_c",
+    "humidity_percent",
+    "feed_intake_per_bird_g",
+    "water_intake_per_bird_ml",
+    "average_weight_g",
+    "mortality_last_24h",
+    "mortality_last_7_days",
+    "stocking_density",
+    "vaccination_status",
+    "ventilation_status",
+    "disease_symptoms",
+    "biosecurity_score",
+    "symptomatic_birds_sample_pct",
+    "mean_temperature_3days_c",
+    "feed_change_3days_pct",
+    "mortality_recent_3days_count",
+    "mortality_rate_24h",
+    "mortality_rate_7days",
+    "water_feed_ratio",
+    "mortality_rate_3days",
+    "temperature_change"
+  ],
+  "tuning_status": "Completed",
+  "best_cv_params": {
+    "classifier__n_estimators": 200,
+    "classifier__min_samples_leaf": 2,
+    "classifier__max_depth": 15
+  },
+  "validation_metrics": {
+    "Accuracy (%)": 61.013513513513516,
+    "Macro Precision (%)": 58.90442651077468,
+    "Macro Recall (%)": 58.14411014383602,
+    "Macro F1 (%)": 58.46392165572354,
+    "High Risk Recall (%)": 55.338541666666664
+  },
+  "test_metrics": {
+    "Accuracy (%)": 60.69736842105263,
+    "Macro Precision (%)": 58.89770494405317,
+    "Macro Recall (%)": 58.35216313084949,
+    "Macro F1 (%)": 58.378368304443484,
+    "High Risk Recall (%)": 52.732919254658384
+  },
+  "test_auc": {
+    "High": 0.8287850350999078,
+    "Low": 0.7936497961007765,
+    "Moderate": 0.6657323602242503
+  },
+  "test_macro_auc": 0.7627223971416449,
+  "high_to_low_errors": 104,
+  "limitations": "Synthetic simulation with hypothetical noisy symptom survey and observed historical summaries; original outcomes unchanged; not calibrated to real farms; experimental only."
+}

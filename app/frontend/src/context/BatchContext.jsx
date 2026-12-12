@@ -12,33 +12,75 @@ import { AuthContext } from './AuthContext';
 
 export const BatchContext = createContext();
 
-/**
- * Computes current age in whole calendar days in Asia/Dhaka timezone,
- * mirroring backend utils/ageCalc.js so age always increments after midnight/24h.
- */
-export function computeClientAgeDays(batch) {
-  if (!batch || !batch.batchStartDate) {
-    return batch?.currentAge ?? batch?.currentAgeDays ?? 0;
-  }
+export function getTodayDhakaYMD() {
   try {
-    const fmt = new Intl.DateTimeFormat('en-CA', {
+    return new Intl.DateTimeFormat('en-CA', {
       timeZone: 'Asia/Dhaka',
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',
-    });
-    const startYmd = fmt.format(new Date(batch.batchStartDate));
-    const todayYmd = fmt.format(new Date());
+    }).format(new Date());
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
+export function normalizeBatchArrivalYMD(batch) {
+  const raw = batch?.batchStartDate || batch?.startDate;
+  if (!raw) return getTodayDhakaYMD();
+  if (typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.trim())) {
+    return raw.trim();
+  }
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Dhaka',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date(raw));
+  } catch {
+    return getTodayDhakaYMD();
+  }
+}
+
+export function addDaysYMD(ymd, deltaDays) {
+  try {
+    const [y, m, d] = String(ymd).split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+    return dt.toISOString().slice(0, 10);
+  } catch {
+    return ymd;
+  }
+}
+
+export function computeClientElapsedDays(batch, operatingDateYmd = null) {
+  if (!batch || (!batch.batchStartDate && !batch.startDate)) return 0;
+  try {
+    const startYmd = normalizeBatchArrivalYMD(batch);
+    const refYmd = operatingDateYmd && /^\d{4}-\d{2}-\d{2}$/.test(operatingDateYmd)
+      ? operatingDateYmd
+      : getTodayDhakaYMD();
     const [sy, sm, sd] = startYmd.split('-').map(Number);
-    const [ty, tm, td] = todayYmd.split('-').map(Number);
-    const elapsedDays = Math.max(
+    const [ty, tm, td] = refYmd.split('-').map(Number);
+    return Math.max(
       0,
       Math.floor((Date.UTC(ty, tm - 1, td) - Date.UTC(sy, sm - 1, sd)) / (1000 * 60 * 60 * 24))
     );
-    return Number(batch.initialAverageAgeDays || 0) + elapsedDays;
   } catch {
+    return 0;
+  }
+}
+
+/**
+ * Computes current age in whole calendar days in Asia/Dhaka timezone,
+ * mirroring backend utils/ageCalc.js so age always increments after midnight/24h.
+ */
+export function computeClientAgeDays(batch, operatingDateYmd = null) {
+  if (!batch || (!batch.batchStartDate && !batch.startDate)) {
     return batch?.currentAge ?? batch?.currentAgeDays ?? 0;
   }
+  const elapsedDays = computeClientElapsedDays(batch, operatingDateYmd);
+  return Number(batch.initialAverageAgeDays || 0) + elapsedDays;
 }
 
 /**
@@ -144,6 +186,54 @@ export const BatchProvider = ({ children }) => {
   const [dashboardData, setDashboardData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [operatingDatesMap, setOperatingDatesMap] = useState(() => {
+    try {
+      const saved = localStorage.getItem('agri_operating_dates_v1');
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  const activeScopeKey = activeBatch
+    ? `${activeBatch.farmId?._id || activeBatch.farmId || 'default'}:${activeBatch._id}`
+    : (activeBatchId ? `batch:${activeBatchId}` : null);
+  const actualTodayDate = getTodayDhakaYMD();
+  const arrivalYMD = activeBatch ? normalizeBatchArrivalYMD(activeBatch) : null;
+  const rawOverrideDate = activeScopeKey ? operatingDatesMap[activeScopeKey] : null;
+  const operatingDate = rawOverrideDate && (!arrivalYMD || rawOverrideDate >= arrivalYMD)
+    ? rawOverrideDate
+    : actualTodayDate;
+  const isSimulatedDate = operatingDate !== actualTodayDate;
+
+  const setOperatingDateForActive = useCallback((nextYmd) => {
+    if (!activeScopeKey || !nextYmd || !/^\d{4}-\d{2}-\d{2}$/.test(nextYmd)) return;
+    const clamped = arrivalYMD && nextYmd < arrivalYMD ? arrivalYMD : nextYmd;
+    setOperatingDatesMap((prev) => {
+      const updated = { ...prev, [activeScopeKey]: clamped };
+      try { localStorage.setItem('agri_operating_dates_v1', JSON.stringify(updated)); } catch (_) {}
+      return updated;
+    });
+  }, [activeScopeKey, arrivalYMD]);
+
+  const stepOperatingDate = useCallback((deltaDays) => {
+    const candidate = addDaysYMD(operatingDate, deltaDays);
+    if (arrivalYMD && candidate < arrivalYMD) {
+      setOperatingDateForActive(arrivalYMD);
+      return;
+    }
+    setOperatingDateForActive(candidate);
+  }, [operatingDate, arrivalYMD, setOperatingDateForActive]);
+
+  const resetOperatingDate = useCallback(() => {
+    if (!activeScopeKey) return;
+    setOperatingDatesMap((prev) => {
+      const updated = { ...prev };
+      delete updated[activeScopeKey];
+      try { localStorage.setItem('agri_operating_dates_v1', JSON.stringify(updated)); } catch (_) {}
+      return updated;
+    });
+  }, [activeScopeKey]);
 
   // Helper for auth headers
   const getHeaders = useCallback(() => {
@@ -157,11 +247,12 @@ export const BatchProvider = ({ children }) => {
   /**
    * Fetches full dashboard telemetry for the currently selected batch.
    */
-  const fetchBatchDashboard = useCallback(async (batchId) => {
+  const fetchBatchDashboard = useCallback(async (batchId, opDate = operatingDate) => {
     if (!batchId) return;
 
     try {
-      const res = await fetch(`/api/batches/${batchId}/dashboard`, { headers: getHeaders() });
+      const qs = opDate ? `?operatingDate=${encodeURIComponent(opDate)}` : '';
+      const res = await fetch(`/api/batches/${batchId}/dashboard${qs}`, { headers: getHeaders() });
       const data = await res.json();
       if (data.success && data.dashboard) {
         const d = data.dashboard;
@@ -171,11 +262,11 @@ export const BatchProvider = ({ children }) => {
           stageName: d.stageInfo?.stage?.stageName || d.stageInfo?.stageName || 'Growing Phase',
         };
         const batchObj = d.batch || {};
-        const computedAge = computeClientAgeDays(batchObj);
+        const computedAge = computeClientAgeDays(batchObj, opDate);
         const normalizedBatch = {
           ...batchObj,
-          currentAge: batchObj.currentAge ?? computedAge,
-          currentAgeDays: batchObj.currentAgeDays ?? batchObj.currentAge ?? computedAge,
+          currentAge: computedAge,
+          currentAgeDays: computedAge,
         };
         const liveBirds = normalizedBatch.liveBirdsEstimate ?? Math.max(0, (normalizedBatch.initialChickens || 0) - (normalizedBatch.cumulativeMortality || 0));
 
@@ -226,7 +317,7 @@ export const BatchProvider = ({ children }) => {
     } catch (err) {
       console.warn('Dashboard fetch note:', err.message);
     }
-  }, [getHeaders]);
+  }, [getHeaders, operatingDate]);
 
   /**
    * Fetches all batches for the authenticated user (optionally filtered by farmId).
@@ -454,12 +545,12 @@ export const BatchProvider = ({ children }) => {
     };
   }, [token, activeBatchId, fetchBatchDashboard]);
 
-  // Load dashboard whenever activeBatchId changes
+  // Load dashboard whenever activeBatchId or operatingDate changes
   useEffect(() => {
     if (activeBatchId) {
-      fetchBatchDashboard(activeBatchId);
+      fetchBatchDashboard(activeBatchId, operatingDate);
     }
-  }, [activeBatchId, fetchBatchDashboard]);
+  }, [activeBatchId, operatingDate, fetchBatchDashboard]);
 
   return (
     <BatchContext.Provider
@@ -470,13 +561,19 @@ export const BatchProvider = ({ children }) => {
         dashboardData,
         loading,
         error,
+        operatingDate,
+        actualTodayDate,
+        isSimulatedDate,
+        setOperatingDateForActive,
+        stepOperatingDate,
+        resetOperatingDate,
         fetchBatches,
         selectBatch,
         createBatch,
         submitDailyLog,
         updateBatchTask,
         closeBatch,
-        refreshActiveBatch: () => fetchBatchDashboard(activeBatchId)
+        refreshActiveBatch: () => fetchBatchDashboard(activeBatchId, operatingDate)
       }}
     >
       {children}

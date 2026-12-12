@@ -66,9 +66,9 @@ export default function DiseaseDetection({ onPredictionSaved, farmId }) {
     formData.append('image', file);
     if (farmId) formData.append('farmId', farmId);
 
-    // Abort if server doesn't respond within 20 seconds
+    // Abort if server doesn't respond within 60 seconds (allows TensorFlow cold-start)
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 20000);
+    const timeout = setTimeout(() => controller.abort(), 60000);
 
     try {
       const response = await fetch('/api/predict/disease', {
