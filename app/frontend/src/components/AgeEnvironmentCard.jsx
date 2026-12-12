@@ -8,7 +8,7 @@
  * =============================================================================
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useContext } from 'react';
 import {
   Calendar,
   Bird,
@@ -19,7 +19,7 @@ import {
   AlertTriangle,
   RefreshCw
 } from 'lucide-react';
-import { computeClientAgeDays } from '../context/BatchContext';
+import { BatchContext, computeClientAgeDays } from '../context/BatchContext';
 
 function RangeBar({ label, value, min, max, unit = '', icon: Icon, color = 'emerald' }) {
   const safeMin = min ?? 0;
@@ -71,8 +71,9 @@ function RangeBar({ label, value, min, max, unit = '', icon: Icon, color = 'emer
 }
 
 export default function AgeEnvironmentCard({ batch, dashboardData, weather }) {
+  const { operatingDate } = useContext(BatchContext) || {};
   const ageDays = batch?.batchStartDate
-    ? computeClientAgeDays(batch)
+    ? computeClientAgeDays(batch, operatingDate)
     : (dashboardData?.ageDays ?? batch?.currentAge ?? batch?.currentAgeDays ?? 0);
   const cycleDays = batch?.cycleLengthDays ?? 35;
   const progressPct = Math.min(100, Math.round((ageDays / cycleDays) * 100));

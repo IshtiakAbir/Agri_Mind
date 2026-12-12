@@ -1,0 +1,110 @@
+{
+  "raw_features": [
+    "chicken_age_days",
+    "chicken_type",
+    "flock_size",
+    "temperature_c",
+    "humidity_percent",
+    "mean_temperature_3days_c",
+    "feed_intake_per_bird_g",
+    "water_intake_per_bird_ml",
+    "mortality_last_24h",
+    "mortality_recent_3days_count",
+    "mortality_last_7_days",
+    "disease_symptoms",
+    "vaccination_status",
+    "average_weight_g",
+    "feed_change_3days_pct"
+  ],
+  "required_features": [
+    "chicken_age_days",
+    "chicken_type",
+    "flock_size",
+    "temperature_c",
+    "humidity_percent",
+    "mean_temperature_3days_c",
+    "feed_intake_per_bird_g",
+    "water_intake_per_bird_ml",
+    "mortality_last_24h",
+    "mortality_recent_3days_count",
+    "mortality_last_7_days",
+    "disease_symptoms"
+  ],
+  "optional_features": [
+    "vaccination_status",
+    "average_weight_g",
+    "feed_change_3days_pct"
+  ],
+  "feature_columns": [
+    "chicken_age_days",
+    "chicken_type",
+    "flock_size",
+    "temperature_c",
+    "humidity_percent",
+    "mean_temperature_3days_c",
+    "feed_intake_per_bird_g",
+    "water_intake_per_bird_ml",
+    "mortality_last_24h",
+    "mortality_recent_3days_count",
+    "mortality_last_7_days",
+    "disease_symptoms",
+    "vaccination_status",
+    "average_weight_g",
+    "feed_change_3days_pct",
+    "temperature_change",
+    "water_feed_ratio",
+    "mortality_rate_24h",
+    "mortality_rate_3days",
+    "mortality_rate_7days"
+  ],
+  "model_name": "CatBoost",
+  "model_version": "V4",
+  "dataset_version": "V4_temporal_synthetic",
+  "synthetic_only": true,
+  "forecast_days": 7,
+  "risk_thresholds_pct": {
+    "low_upper_exclusive": 0.7,
+    "high_lower_inclusive": 2.0
+  },
+  "classes": [
+    "High",
+    "Low",
+    "Moderate"
+  ],
+  "python_version": "3.13.18",
+  "dependencies": {
+    "numpy": "2.4.6",
+    "pandas": "2.2.3",
+    "scikit-learn": "1.6.1",
+    "scipy": "1.16.3",
+    "joblib": "1.6.0",
+    "xgboost": "3.4.1",
+    "lightgbm": "4.6.0",
+    "catboost": "1.2.10"
+  },
+  "real_world_validated": false,
+  "test_metrics": {
+    "Accuracy (%)": 78.85333333333332,
+    "Macro Precision (%)": 61.84590558610227,
+    "Macro Recall (%)": 78.16438243512354,
+    "Macro F1 (%)": 65.44470074547299,
+    "High Risk Recall (%)": 85.98726114649682
+  },
+  "test_macro_auc": 0.9214955266951872,
+  "validation_metrics": {
+    "Candidate": 1.0,
+    "Accuracy (%)": 80.7,
+    "Macro Precision (%)": 68.3734518196265,
+    "Macro Recall (%)": 79.86868307522309,
+    "Macro F1 (%)": 72.07888977953418,
+    "High Risk Recall (%)": 86.5079365079365,
+    "Selection score": 76.40760379805488
+  },
+  "split_counts": {
+    "train": 70000,
+    "test": 15000,
+    "validation": 15000
+  },
+  "model_sha256": "d16bad27aae127c9ac9005e59f7fdff4c4d75c69b90f0288b1a22d65a99ac939",
+  "dataset_sha256": "3475c1bb9ac742ab34fd18f5b33edf18c6620fcafef3add024b047695bef07c4"
+}

@@ -36,6 +36,7 @@ const thresholds = require('../config/thresholds');
 const { calculateProfitInstant, calculateBatchProfitForecast } = require('../services/profitEngine');
 const { store, DEMO_FARM_ID } = require('../config/inMemoryStore');
 const { getWeatherForCity } = require('../services/weatherService');
+const { assessBatchMortalityRisk } = require('../services/mortalityRiskService');
 
 /**
  * Recalculate ML profit projection asynchronously with 1-hour debounce
@@ -758,6 +759,12 @@ router.post('/:id/log', auth, batchOwnership, async (req, res) => {
       });
     }
 
+    // Invalidate cached mortality risk assessment when new daily log is recorded
+    if (batch.latestMortalityRisk) {
+      batch.latestMortalityRisk.isStale = true;
+      try { await batch.save(); } catch (_) {}
+    }
+
     // Run real-time status evaluation post-submission
     let evaluation = null;
     try {
@@ -958,12 +965,17 @@ router.get('/:id/status', auth, batchOwnership, async (req, res) => {
 router.get('/:id/dashboard', auth, batchOwnership, async (req, res) => {
   try {
     const batch = req.batch;
-    const { ageDays: currentAge, isPastCycleEnd } = ageCalc.currentAge(batch);
+    const farmZone = thresholds.defaultTimezone;
+    const actualTodayStr = DateTime.now().setZone(farmZone).toFormat('yyyy-MM-dd');
+    const requestedOpDate = typeof req.query.operatingDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.operatingDate)
+      ? req.query.operatingDate
+      : actualTodayStr;
+    const refDt = DateTime.fromISO(requestedOpDate, { zone: farmZone }).endOf('day');
+    const { ageDays: currentAge, isPastCycleEnd } = ageCalc.currentAge(batch, farmZone, refDt);
     const stageInfo = templateLoader.getStageForAge(batch.chickenType, currentAge);
 
-    const farmZone = thresholds.defaultTimezone;
-    const todayStr = DateTime.now().setZone(farmZone).toFormat('yyyy-MM-dd');
-    const yesterdayStr = DateTime.now().setZone(farmZone).minus({ days: 1 }).toFormat('yyyy-MM-dd');
+    const todayStr = requestedOpDate;
+    const yesterdayStr = DateTime.fromISO(requestedOpDate, { zone: farmZone }).minus({ days: 1 }).toFormat('yyyy-MM-dd');
 
     let todayLog = null, yesterdayLog = null, trailingLogs = [], upcomingTasks = [], weatherAlerts = [], activeTasks = [];
     try {
@@ -1117,6 +1129,110 @@ router.get('/:id/dashboard', auth, batchOwnership, async (req, res) => {
     res.status(500).json({
       success: false,
       message: 'Failed to fetch dashboard data.',
+      error: err.message,
+    });
+  }
+});
+
+// ─── Mortality Risk Assessment Routes (Experimental 72h Random Forest) ────────
+
+const mortalityInputsSchema = z.object({
+  breed: z.enum(['Cobb 500', 'Ross 308']).nullable().optional(),
+  stocking_density: z.coerce.number().positive().max(1000).nullable().optional(),
+  ventilation_status: z.enum(['Good', 'Moderate', 'Poor']).nullable().optional(),
+  biosecurity_score: z.coerce.number().min(0).max(10).nullable().optional(),
+  symptomatic_birds_sample_pct: z.coerce.number().min(0).max(100).nullable().optional(),
+  vaccination_status: z.enum(['Complete', 'Not started', 'Partial']).nullable().optional(),
+  indoor_temperature_c: z.coerce.number().min(-20).max(65).nullable().optional(),
+  indoor_humidity_pct: z.coerce.number().min(0).max(100).nullable().optional(),
+  mean_temperature_3days_c: z.coerce.number().min(-20).max(65).nullable().optional(),
+  average_weight_g: z.coerce.number().positive().max(20000).nullable().optional(),
+  feed_intake_per_bird_g: z.coerce.number().positive().max(2000).nullable().optional(),
+  water_intake_per_bird_ml: z.coerce.number().min(0).max(5000).nullable().optional(),
+  feed_change_3days_pct: z.coerce.number().min(-100).max(1000).nullable().optional(),
+});
+
+// @route   GET /api/batches/:batchId/mortality-risk
+// @desc    Assess 3-day (72h) mortality risk for a specific farm & batch
+// @access  Private (Farm owner or Employee)
+router.get('/:batchId/mortality-risk', auth, batchOwnership, async (req, res) => {
+  try {
+    const refresh = req.query.refresh === 'true' || req.query.refresh === '1';
+    const operatingDate = typeof req.query.operatingDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.operatingDate)
+      ? req.query.operatingDate
+      : null;
+    const result = await assessBatchMortalityRisk({
+      batch: req.batch,
+      farm: req.farm,
+      refresh,
+      operatingDate,
+    });
+    return res.status(result.httpStatus).json(result.payload);
+  } catch (err) {
+    console.error('Error assessing batch mortality risk:', err);
+    return res.status(503).json({
+      success: false,
+      status: 'service_error',
+      error: 'MORTALITY_SERVICE_ERROR',
+      message: 'Mortality risk prediction service failed.',
+      farmId: req.farm?._id ? String(req.farm._id) : null,
+      batchId: req.batch?._id ? String(req.batch._id) : null,
+      forecastDays: 3,
+      experimental: true,
+    });
+  }
+});
+
+// @route   PATCH /api/batches/:batchId/mortality-inputs
+// @desc    Save supplementary per-batch mortality assessment inputs & invalidate cache
+// @access  Private (Farm owner or Employee)
+router.patch('/:batchId/mortality-inputs', auth, batchOwnership, async (req, res) => {
+  try {
+    const parsed = mortalityInputsSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid supplementary mortality inputs.',
+        errors: parsed.error.issues,
+      });
+    }
+
+    const batch = req.batch;
+    const existing = batch.mortalityProfile && typeof batch.mortalityProfile.toObject === 'function'
+      ? batch.mortalityProfile.toObject()
+      : (batch.mortalityProfile || {});
+
+    batch.mortalityProfile = {
+      ...existing,
+      ...parsed.data,
+      updatedAt: new Date(),
+    };
+    if (!batch.latestMortalityRisk) {
+      batch.latestMortalityRisk = { isStale: true };
+    } else {
+      batch.latestMortalityRisk.isStale = true;
+    }
+
+    if (typeof batch.save === 'function') {
+      await batch.save();
+    } else {
+      store.updateBatch(batch._id, {
+        mortalityProfile: batch.mortalityProfile,
+        latestMortalityRisk: batch.latestMortalityRisk,
+      });
+    }
+
+    const result = await assessBatchMortalityRisk({
+      batch,
+      farm: req.farm,
+      refresh: true,
+    });
+    return res.status(result.httpStatus).json(result.payload);
+  } catch (err) {
+    console.error('Error saving mortality inputs:', err);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to save supplementary mortality inputs.',
       error: err.message,
     });
   }

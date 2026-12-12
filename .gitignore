@@ -28,7 +28,12 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
-# Python caches and bytecode
+# Python virtual environments, caches, and bytecode
+.venv/
+.venv312/
+.venv_mortality/
+venv/
+ml/.keras_cache/
 __pycache__/
 *.py[cod]
 *$py.class

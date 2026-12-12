@@ -3,9 +3,22 @@ services:
     name: agrimind
     env: node
     plan: free
-    buildCommand: npm run install:all && npm run build
+    buildCommand: >-
+      npm run install:all &&
+      npm run build &&
+      python3 --version &&
+      python3 -m venv .venv312 &&
+      .venv312/bin/python -m pip install --upgrade pip &&
+      .venv312/bin/python -m pip install -r ml/requirements.txt &&
+      python3 -m venv .venv_mortality &&
+      .venv_mortality/bin/python -m pip install --upgrade pip &&
+      .venv_mortality/bin/python -m pip install -r ml/requirements-mortality-v4.txt &&
+      .venv312/bin/python -m pip check &&
+      .venv_mortality/bin/python -m pip check
     startCommand: npm start
     envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.11"
       - key: NODE_ENV
         value: production
       - key: PORT

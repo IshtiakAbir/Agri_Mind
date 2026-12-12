@@ -66,11 +66,12 @@ app.get('/api/health', (req, res) => {
 app.use('/api/auth',     require('./routes/auth'));
 app.use('/api/user',     require('./routes/user'));
 app.use('/api/farms',    require('./routes/farms'));
-app.use('/api/predict',  require('./routes/predict'));
+const predictRouter = require('./routes/predict');
+app.use('/api/predict',  predictRouter);
 app.use('/api/products', require('./routes/products'));
 app.use('/api/orders',   require('./routes/orders'));
 app.use('/api/weather',  require('./routes/weather'));
-app.use('/api/history',  require('./routes/predict')); // Alias for history query convenience
+app.get('/api/history',  predictRouter.getHistoryHandler); // Alias for /api/history?limit=...
 app.use('/api/doctors',  require('./routes/doctors'));
 
 // ─── Public Homepage Content ────────────────────────────────────────────────
