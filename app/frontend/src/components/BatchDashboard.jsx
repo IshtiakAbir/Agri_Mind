@@ -39,8 +39,9 @@ import PoultryBatchDashboard from './PoultryBatchDashboard';
 import MortalityRiskMeter from './MortalityRiskMeter';
 import OperatingDateControl from './OperatingDateControl';
 import ErrorBoundary from './ErrorBoundary';
+import FarmMarketComparisonBox from './FarmMarketComparisonBox';
 
-export default function BatchDashboard({ activeFarmId, setActiveFarmId }) {
+export default function BatchDashboard({ activeFarmId, setActiveFarmId, onOpenMarketCalendar = null }) {
   const {
     batches,
     activeBatchId,
@@ -621,6 +622,12 @@ export default function BatchDashboard({ activeFarmId, setActiveFarmId }) {
                 <span>Total Spent To Date</span>
                 <span className="text-amber-300 font-semibold">৳{Math.round(latestForecast?.totalSpentToDate ?? 0).toLocaleString()}</span>
               </div>
+
+              <FarmMarketComparisonBox
+                batch={currentBatch}
+                operatingDate={operatingDate}
+                onOpenMarketCalendar={onOpenMarketCalendar}
+              />
             </div>
           </div>
         </ErrorBoundary>
