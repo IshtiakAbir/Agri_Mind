@@ -32,6 +32,7 @@ pnpm-debug.log*
 .venv/
 .venv312/
 .venv_mortality/
+.venv_market/
 venv/
 ml/.keras_cache/
 __pycache__/
