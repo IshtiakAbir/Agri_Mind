@@ -256,11 +256,12 @@ function calculateBatchProfitForecast(batch = {}, overrides = {}) {
   const clampedAge = Math.min(cycleLengthDays, currentAgeDays);
   const remainingDays = Math.max(0, cycleLengthDays - clampedAge);
 
-  const targetWeightKg = Math.max(0.1, Number(batch.targetHarvestWeightKg || profile.defaultWeight));
+  const targetWeightKg = Math.max(0.1, Number(overrides.targetHarvestWeightKg ?? batch.targetHarvestWeightKg ?? profile.defaultWeight));
   const defaultSalePrice = Math.round((profile.priceRange[0] + profile.priceRange[1]) / 2);
-  const salePricePerKg = Math.max(0, Number(batch.expectedSalePricePerKg || defaultSalePrice));
+  const salePricePerKg = Math.max(0, Number(overrides.expectedSalePricePerKg ?? batch.expectedSalePricePerKg ?? defaultSalePrice));
 
-  const chickenRevenue = survivingBirds * targetWeightKg * salePricePerKg * (chickenType === 'Layer' ? 0.35 : 1.0);
+  const meatFactor = chickenType === 'Layer' ? 0.35 : 1.0;
+  const chickenRevenue = survivingBirds * targetWeightKg * salePricePerKg * meatFactor;
   let eggRevenue = 0;
   if (chickenType === 'Layer') {
     const layDays = Math.max(0, cycleLengthDays - 135);
@@ -284,6 +285,12 @@ function calculateBatchProfitForecast(batch = {}, overrides = {}) {
   const predictedProfit = Math.round(projectedRevenue - projectedTotalCost);
   const margin = Math.max(1500, Math.round(Math.abs(projectedRevenue) * 0.08));
 
+  const effectiveMeatKg = survivingBirds * targetWeightKg * meatFactor * efficiencyFactor;
+  const remainingCostAfterEggs = Math.max(0, projectedTotalCost - eggRevenue * efficiencyFactor);
+  const breakEvenPricePerKg = effectiveMeatKg > 0
+    ? Math.round((remainingCostAfterEggs / effectiveMeatKg) * 100) / 100
+    : 0;
+
   return {
     predictedProfit,
     low: predictedProfit - margin,
@@ -298,6 +305,10 @@ function calculateBatchProfitForecast(batch = {}, overrides = {}) {
     medicineCostToDate: cumulativeMedicineCost,
     mortalityRatePct,
     survivingBirds,
+    targetWeightKg,
+    targetSalePricePerKg: salePricePerKg,
+    breakEvenPricePerKg,
+    effectiveMeatKg: Math.round(effectiveMeatKg * 100) / 100,
     computedAt: new Date(),
     modelVersion: 'v2.1-live-cost',
     isStale: false
