@@ -5,6 +5,7 @@ import {
   ArrowRight, ShieldCheck, Truck, Package, X, Camera, Upload, Image as ImageIcon
 } from 'lucide-react';
 import { AuthContext } from '../context/AuthContext';
+import BroilerMarketCalendar from './BroilerMarketCalendar';
 
 const CATEGORIES = ['All', 'Farm Produce', 'Feed', 'Medicines', 'Vaccines', 'Instruments'];
 
@@ -822,6 +823,13 @@ export default function Marketplace({ activeFarm, activeFarmId, setActiveTab, on
           </div>
         </div>
       </div>
+
+      {/* ── Broiler Market Value Calendar (agrimind_bangladesh_broiler_market) ── */}
+      <BroilerMarketCalendar
+        activeFarm={activeFarm}
+        activeFarmId={activeFarmId}
+        onOpenYourFarm={setActiveTab ? () => setActiveTab('your-farm') : null}
+      />
 
       {/* ── Search & Filter Tabs ── */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4">

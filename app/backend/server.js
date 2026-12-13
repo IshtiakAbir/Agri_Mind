@@ -69,6 +69,7 @@ app.use('/api/farms',    require('./routes/farms'));
 const predictRouter = require('./routes/predict');
 app.use('/api/predict',  predictRouter);
 app.use('/api/products', require('./routes/products'));
+app.use('/api/market-calendar', require('./routes/marketCalendar'));
 app.use('/api/orders',   require('./routes/orders'));
 app.use('/api/weather',  require('./routes/weather'));
 app.get('/api/history',  predictRouter.getHistoryHandler); // Alias for /api/history?limit=...

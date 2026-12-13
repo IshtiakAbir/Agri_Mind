@@ -18,8 +18,9 @@ import {
 import { AuthContext } from '../context/AuthContext';
 import { computeClientAgeDays } from '../context/BatchContext';
 import WeatherWidget from './WeatherWidget';
+import FarmMarketComparisonBox from './FarmMarketComparisonBox';
 
-export default function FarmSummary({ farm, batches, onNavigateToBatch, onNavigateToDiagnosis }) {
+export default function FarmSummary({ farm, batches, onNavigateToBatch, onNavigateToDiagnosis, onOpenMarketCalendar = null }) {
   const { user } = useContext(AuthContext);
   const [recentDiagnosis, setRecentDiagnosis] = useState(null);
   const [loadingDiagnosis, setLoadingDiagnosis] = useState(true);
@@ -116,6 +117,11 @@ export default function FarmSummary({ farm, batches, onNavigateToBatch, onNaviga
               <div className="text-[10px] text-slate-500">
                 Range: ৳{Math.round(forecast.low || 0).toLocaleString()} – ৳{Math.round(forecast.high || 0).toLocaleString()}
               </div>
+              <FarmMarketComparisonBox
+                batch={latestActiveBatch}
+                farmName={farm?.farmName}
+                onOpenMarketCalendar={onOpenMarketCalendar}
+              />
             </div>
           ) : (
             <div className="text-sm text-slate-500 py-4">No active batch forecast available.</div>

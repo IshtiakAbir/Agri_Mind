@@ -410,12 +410,14 @@ export default function SmartPoultry({ activeFarmId, setActiveFarmId, setActiveT
             batches={batches.filter(b => String(b.farmId?._id || b.farmId) === String(activeFarm?._id))}
             onNavigateToBatch={(batchId) => setView('batches')}
             onNavigateToDiagnosis={() => setActiveTab && setActiveTab('disease')}
+            onOpenMarketCalendar={() => setActiveTab && setActiveTab('market')}
           />
         )}
         {view === 'batches' && (
           <BatchDashboard
             activeFarmId={activeFarm?._id || activeFarmId}
             setActiveFarmId={setActiveFarmId}
+            onOpenMarketCalendar={() => setActiveTab && setActiveTab('market')}
           />
         )}
       </ErrorBoundary>
